@@ -5,6 +5,9 @@
 #
 #   python scripts\host\make-package.py
 #   python scripts\host\make-setup-exe.py [folder of SoloWebUtility2]
+#   python scripts\host\make-setup-exe.py --bundle [folder]   only build/out/setup/Solo-NG-payload.zip:
+#       the same contents for the Mac setup, built by .github/workflows/mac-setup.yml
+#       (scripts/host/make-setup-mac.py). Upload it to the release first.
 #
 # SoloWebUtility2 is only read. If its Solo image is older than its program, this stops: run its
 # own release\build_exe.bat first.
@@ -12,6 +15,7 @@ import hashlib
 import subprocess
 import sys
 import tarfile
+import zipfile
 from pathlib import Path
 
 NAME = "Solo-NG-Setup"
@@ -41,8 +45,19 @@ def icon(path):
     im.save(path, sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
 
 
+def bundle(datas, util, version):
+    """Everything that goes into the exe, as a zip with the same folders, for the Mac build."""
+    out = OUT / "Solo-NG-payload.zip"
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for src, dest in datas:
+            z.write(src, str(Path(dest) / Path(src).name).replace("\\", "/"))
+        z.write(util / "deploy_to_drone.py", "py/deploy_to_drone.py")
+    print("%s  %s  %.0f MB  sha256 %s" % (out, version, out.stat().st_size / 1e6, hashlib.sha256(out.read_bytes()).hexdigest()))
+
+
 def main():
-    util = Path(sys.argv[1] if len(sys.argv) > 1 else Path.home() / "Documents/SoloWebUtility2").resolve()
+    args = [a for a in sys.argv[1:] if a != "--bundle"]
+    util = Path(args[0] if args else Path.home() / "Documents/SoloWebUtility2").resolve()
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(util))
     import bake_into_firmware
@@ -83,6 +98,8 @@ def main():
         sys.exit("missing:\n  " + "\n  ".join(missing))
     if hashlib.md5((fw / "3dr-controller.tar.gz").read_bytes()).hexdigest() != CONTROLLER_MD5:
         sys.exit("the controller image is not the one update-opensolo.sh knows")
+    if "--bundle" in sys.argv:
+        return bundle(datas, util, v1)
 
     spec = WORK / (NAME + ".spec")
     spec.write_text("""# written by make-setup-exe.py

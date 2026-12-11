@@ -1,0 +1,138 @@
+# Builds the Mac setup (Solo-NG-Setup-Mac.dmg) on a GitHub macOS runner.
+#
+# Real build: on the PC that builds Solo-NG-Setup.exe, run
+#   python scripts\host\make-setup-exe.py --bundle
+# and upload build\out\setup\Solo-NG-payload.zip to the release. Then run this workflow
+# (Actions > Mac setup > Run workflow) with that release's tag: it builds the .dmg from the
+# same contents as the exe and, with "publish", attaches it to the release.
+#
+# Signing and notarization happen when these repository secrets are set (Settings > Secrets
+# and variables > Actions); without them the .dmg is unsigned:
+#   MAC_CERT_P12        base64 of the "Developer ID Application" certificate + key (.p12)
+#   MAC_CERT_PASSWORD   the .p12's password
+#   APPLE_ID            the Apple ID of the developer account
+#   APPLE_APP_PASSWORD  an app-specific password for it (account.apple.com > Sign-In and Security)
+#   APPLE_TEAM_ID       the 10-character team ID (developer.apple.com > Membership)
+#
+# A push to a mac-* branch builds with a pretend payload, only to try the build itself.
+name: Mac setup
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag that has Solo-NG-payload.zip
+        required: true
+      publish:
+        description: Attach the .dmg to that release
+        type: boolean
+        default: true
+  push:
+    branches: ["mac-*"]
+    paths: ["installer/**", "scripts/host/make-setup-mac.py", ".github/workflows/mac-setup.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 60
+    env:
+      PY: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Python 3.12 (python.org, Intel + Apple silicon)
+        run: |
+          curl -sSfLo py.pkg https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg
+          sudo installer -pkg py.pkg -target /
+          $PY -m venv venv
+          venv/bin/pip install -q pyinstaller pillow delocate
+
+      - name: paramiko for both kinds of Mac
+        run: |
+          set -e
+          U="--only-binary=:all: --python-version 3.12 --implementation cp --abi cp312 --abi abi3 --abi none"
+          mkdir wh fat
+          # cffi has no universal2 wheel: fuse its two halves
+          venv/bin/pip download -q --no-deps $U --platform macosx_11_0_arm64 -d arm cffi
+          venv/bin/pip download -q --no-deps $U --platform macosx_10_13_x86_64 --platform macosx_10_9_x86_64 -d x86 cffi
+          venv/bin/delocate-merge arm/cffi-*.whl x86/cffi-*.whl -w fat
+          venv/bin/pip install -q fat/*.whl
+          venv/bin/pip download -q --no-deps $U --platform macosx_10_9_universal2 --platform macosx_10_10_universal2 --platform macosx_10_12_universal2 --platform macosx_11_0_universal2 -d wh paramiko bcrypt cryptography pynacl invoke pycparser
+          venv/bin/pip install -q --no-index --find-links wh --find-links fat paramiko
+          venv/bin/python -c "import paramiko; print('paramiko', paramiko.__version__)"
+
+      - name: Payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -e
+          if [ -n "$TAG" ]; then
+            gh release download "$TAG" -p Solo-NG-payload.zip -D .
+          else
+            git clone --depth 1 https://github.com/JBB2068/SoloWebUtility swu
+            venv/bin/python scripts/host/make-setup-mac.py --demo swu Solo-NG-payload.zip
+          fi
+
+      - name: Signing certificate
+        env:
+          P12: ${{ secrets.MAC_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: |
+          if [ -z "$P12" ]; then echo "no certificate: the .dmg is unsigned"; exit 0; fi
+          set -e
+          K=$RUNNER_TEMP/sign.keychain-db
+          KP=$(uuidgen)
+          echo "$P12" | base64 --decode > $RUNNER_TEMP/cert.p12
+          security create-keychain -p "$KP" $K
+          security set-keychain-settings -lut 3600 $K
+          security unlock-keychain -p "$KP" $K
+          security import $RUNNER_TEMP/cert.p12 -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k $K
+          security set-key-partition-list -S apple-tool:,apple: -k "$KP" $K >/dev/null
+          security list-keychain -d user -s $K $(security list-keychains -d user | tr -d '"')
+          rm $RUNNER_TEMP/cert.p12
+          ID=$(security find-identity -v -p codesigning $K | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -n 1)
+          [ -n "$ID" ] || { echo "no Developer ID Application identity in the certificate"; exit 1; }
+          echo "SIGN_ID=$ID" >> $GITHUB_ENV
+
+      - name: Build
+        run: |
+          if [ -n "$SIGN_ID" ]; then
+            venv/bin/python scripts/host/make-setup-mac.py Solo-NG-payload.zip --universal2 --sign "$SIGN_ID"
+          else
+            venv/bin/python scripts/host/make-setup-mac.py Solo-NG-payload.zip --universal2
+          fi
+          lipo -archs "build/out/mac/work/dist/Solo-NG Setup.app/Contents/MacOS/Solo-NG Setup"
+
+      - name: Notarize
+        if: env.SIGN_ID != ''
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -e
+          D=build/out/mac/Solo-NG-Setup-Mac.dmg
+          xcrun notarytool submit $D --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m --output-format json | tee notary.json
+          grep -q '"status" *: *"Accepted"' notary.json || { xcrun notarytool log $(sed -n 's/.*"id" *: *"\([^"]*\)".*/\1/p' notary.json | head -n 1) --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID"; exit 1; }
+          xcrun stapler staple $D
+          spctl -a -t open --context context:primary-signature -vv $D
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Solo-NG-Setup-Mac
+          path: build/out/mac/Solo-NG-Setup-Mac.dmg
+
+      - name: Publish
+        if: inputs.publish && inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release upload "$TAG" build/out/mac/Solo-NG-Setup-Mac.dmg --clobber
+
+      - name: Clean up the keychain
+        if: always()
+        run: security delete-keychain $RUNNER_TEMP/sign.keychain-db 2>/dev/null || true

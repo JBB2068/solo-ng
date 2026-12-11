@@ -3,6 +3,7 @@
 # Part 1: installer/engine.py against a pretend controller and Solo, with a pretend clock.
 # Part 2: installer/link.py against a small SSH server on this PC (login, commands, copying).
 import hashlib
+import json
 import os
 import re
 import socket
@@ -316,6 +317,28 @@ def part2():
     t("Wi-Fi names, also from a German Windows",
       link.ssids("    Beschreibung : x\n    SSID                   : SoloLink_ABC123\n    BSSID : 8a:dc\n") == ["SoloLink_ABC123"]
       and link.ssids("SSID 1 : \n    Network type : Infra\nSSID 2 : SoloLink_A\n") == ["SoloLink_A"])
+    # The Mac's Wi-Fi (networksetup), with pretend answers.
+    prof = json.dumps({"SPAirPortDataType": [{"spairport_airport_interfaces": [{
+        "_name": "en0", "spairport_current_network_information": {"_name": "Home"},
+        "spairport_airport_other_local_wireless_networks": [{"_name": "SoloLink_9F"}, {"_name": "Cafe"}]}]}]})
+    said = []
+
+    def fake(*a):
+        said.append(a)
+        return {"-listallhardwareports": (0, "Hardware Port: Ethernet\nDevice: en0\n\nHardware Port: Wi-Fi\nDevice: en1\n"),
+                "-getairportnetwork": (0, "Current Wi-Fi Network: Home\n"),
+                "SPAirPortDataType": (0, prof),
+                "-listpreferredwirelessnetworks": (0, "Preferred networks on en1:\n\tHome\n")}.get(a[1], (0, ""))
+    link.mac = fake
+    link.port_open, real_open = (lambda *a, **k: True), link.port_open
+    real_sleep, link.time.sleep = link.time.sleep, (lambda s: None)
+    w = link.MacWifi(ui)
+    t("Mac: Wi-Fi card, network before", w.dev == "en1" and w.before == "Home")
+    t("Mac: joins the only SoloLink in reach, factory password", w.join() and
+      ("networksetup", "-setairportnetwork", "en1", "SoloLink_9F", "sololink") in said)
+    w.restore()
+    t("Mac: back to the network before", said[-1] == ("networksetup", "-setairportnetwork", "en1", "Home"))
+    link.port_open, link.time.sleep = real_open, real_sleep
     ls.close()
     return ok
 

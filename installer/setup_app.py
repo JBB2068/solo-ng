@@ -16,12 +16,22 @@ import link
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 PAY = os.path.join(HERE, "payload")
+MAC = sys.platform == "darwin"
+
+
+def font(size, bold=False, family=None):
+    """Segoe UI on Windows; on a Mac the system font, a little larger (Tk counts 72 dpi there)."""
+    if MAC:
+        return (family or "Helvetica Neue", size + 2, "bold" if bold else "normal")
+    return ((family or ("Segoe UI Semibold" if bold else "Segoe UI")), size)
+
+
 GREEN, INK, GREY, RED, BG, NOTE = "#3f8a00", "#1c1f1a", "#6b7066", "#b3261e", "#ffffff", "#fff4d6"
 INTRO = ("This installs Solo-NG on your 3DR Solo controller, and on the Solo if you have one.\n\n"
          "1.  Take the PROPS OFF.\n"
          "2.  Switch on the Solo and the controller, batteries at least half full.\n"
-         "3.  Click Install. This PC connects to the controller's Wi-Fi by itself.\n\n"
-         "The PC is offline meanwhile. Only one controller may be switched on.")
+         "3.  Click Install. This %s connects to the controller's Wi-Fi by itself.\n\n"
+         "The %s is offline meanwhile. Only one controller may be switched on." % (engine.PC, engine.PC))
 DONE = {
     "solo": "Solo-NG is installed on the controller and the Solo.\n\n"
             "Everything starts as a normal Solo. Hold A + B on the controller for 3 seconds to switch to "
@@ -138,39 +148,39 @@ class Window(object):
         root.protocol("WM_DELETE_WINDOW", self.close)
         with contextlib.suppress(tk.TclError):
             root.iconbitmap(os.path.join(PAY, "solo-ng.ico"))
-        k = root.winfo_fpixels("1i") / 96.0
+        k = 1.0 if MAC else root.winfo_fpixels("1i") / 96.0
         self.k = lambda n: int(n * k)
         wrap = self.k(560)
         st = ttk.Style()
-        st.configure("Go.TButton", font=("Segoe UI Semibold", 12), padding=(self.k(18), self.k(7)))
-        st.configure("TButton", font=("Segoe UI", 10), padding=(self.k(10), self.k(4)))
+        st.configure("Go.TButton", font=font(12, True), padding=(self.k(18), self.k(7)))
+        st.configure("TButton", font=font(10), padding=(self.k(10), self.k(4)))
 
         main = tk.Frame(root, bg=BG, padx=self.k(28), pady=self.k(20))
         main.pack(fill="both", expand=True)
-        tk.Label(main, text="Solo-NG Setup", font=("Segoe UI Semibold", 20), bg=BG, fg=INK).pack(anchor="w")
+        tk.Label(main, text="Solo-NG Setup", font=font(20, True), bg=BG, fg=INK).pack(anchor="w")
         self.steps = tk.Frame(main, bg=BG)
         self.marks = []
         for i, s in enumerate(engine.STEPS):
-            m = tk.Label(self.steps, text="○", font=("Segoe UI Symbol", 11), bg=BG, fg=GREY, width=2)
-            t = tk.Label(self.steps, text=s, font=("Segoe UI", 11), bg=BG, fg=GREY)
+            m = tk.Label(self.steps, text="○", font=font(11, family="Apple Symbols" if MAC else "Segoe UI Symbol"), bg=BG, fg=GREY, width=2)
+            t = tk.Label(self.steps, text=s, font=font(11), bg=BG, fg=GREY)
             m.grid(row=i, column=0, sticky="w")
             t.grid(row=i, column=1, sticky="w")
             self.marks.append((m, t))
-        self.text = tk.Label(main, text=INTRO, font=("Segoe UI", 11), bg=BG, fg=INK, justify="left",
+        self.text = tk.Label(main, text=INTRO, font=font(11), bg=BG, fg=INK, justify="left",
                              wraplength=wrap, anchor="w")
         self.text.pack(fill="x", pady=(self.k(14), self.k(8)))
-        self.note = tk.Label(main, font=("Segoe UI Semibold", 11), bg=NOTE, fg=INK, justify="left",
+        self.note = tk.Label(main, font=font(11, True), bg=NOTE, fg=INK, justify="left",
                              wraplength=wrap - self.k(24), anchor="w", padx=self.k(12), pady=self.k(10))
         self.panel = tk.Frame(main, bg=BG)
         self.bar = ttk.Progressbar(main, maximum=100)
-        self.what = tk.Label(main, font=("Segoe UI", 9), bg=BG, fg=GREY, anchor="w")
+        self.what = tk.Label(main, font=font(9), bg=BG, fg=GREY, anchor="w")
         self.bottom = tk.Frame(main, bg=BG)
         self.bottom.pack(side="bottom", fill="x", pady=(self.k(12), 0))
         self.go = ttk.Button(self.bottom, text="Install", style="Go.TButton", command=self.run)
         self.go.pack(side="right")
         self.more = ttk.Button(self.bottom, text="Details", command=self.details)
         self.copy = ttk.Button(self.bottom, text="Copy details", command=self.copy_log)
-        self.logbox = tk.Text(main, height=12, font=("Consolas", 9), bg="#f5f6f3", fg=INK, relief="flat",
+        self.logbox = tk.Text(main, height=12, font=font(9, family="Menlo" if MAC else "Consolas"), bg="#f5f6f3", fg=INK, relief="flat",
                               state="disabled", wrap="none", width=10)
         root.minsize(self.k(620), self.k(440))
         root.resizable(True, True)
@@ -200,8 +210,8 @@ class Window(object):
             self.ui.q.put(("failed", str(e)))
         except engine.LinkError as e:
             self.ui.log("connection: %s" % e)
-            self.ui.q.put(("failed", "The connection was lost. Move the PC closer, check that everything is on, "
-                                     "then click Try again: what is already done is kept."))
+            self.ui.q.put(("failed", "The connection was lost. Move the %s closer, check that everything is on, "
+                                     "then click Try again: what is already done is kept." % engine.PC))
         except Exception:
             import traceback
             self.ui.log(traceback.format_exc())
@@ -261,14 +271,14 @@ class Window(object):
         for i, (m, t) in enumerate(self.marks):
             sym, col = ("✓", GREEN) if i < n else ("●", INK) if i == n else ("○", GREY)
             m.configure(text=sym, fg=col)
-            t.configure(fg=INK if i <= n else GREY, font=("Segoe UI Semibold" if i == n else "Segoe UI", 11))
+            t.configure(fg=INK if i <= n else GREY, font=font(11, i == n))
 
     def question(self, title, text, box):
         self.answer(None)
         self.box = box
         self.bar.pack_forget()          # it is waiting for the owner, not working
-        tk.Label(self.panel, text=title, font=("Segoe UI Semibold", 13), bg=BG, fg=INK).pack(anchor="w")
-        tk.Label(self.panel, text=text, font=("Segoe UI", 11), bg=BG, fg=INK, justify="left",
+        tk.Label(self.panel, text=title, font=font(13, True), bg=BG, fg=INK).pack(anchor="w")
+        tk.Label(self.panel, text=text, font=font(11), bg=BG, fg=INK, justify="left",
                  wraplength=self.k(560)).pack(anchor="w", pady=self.k(6))
         self.panel.pack(fill="x", after=self.text, pady=self.k(6))
         row = tk.Frame(self.panel, bg=BG)
@@ -324,7 +334,7 @@ class Window(object):
             elif kind == "password":
                 title, text, box = a
                 row = self.question(title, text, box)
-                e = ttk.Entry(row, show="•", width=28, font=("Segoe UI", 11))
+                e = ttk.Entry(row, show="•", width=28, font=font(11))
                 e.pack(side="left", padx=(0, self.k(8)))
                 e.focus_set()
                 e.bind("<Return>", lambda _: self.answer(e.get()))
@@ -348,8 +358,19 @@ class Window(object):
         self.root.after(100, self.poll)
 
 
+_caffeinate = []
+
+
 def awake(on):
-    """Keep Windows from going to sleep in the middle."""
+    """Keep the computer from going to sleep in the middle."""
+    if MAC:
+        import subprocess
+        with contextlib.suppress(Exception):
+            while _caffeinate:
+                _caffeinate.pop().terminate()
+            if on:
+                _caffeinate.append(subprocess.Popen(["caffeinate", "-ims", "-w", str(os.getpid())]))
+        return
     with contextlib.suppress(Exception):
         import ctypes
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)

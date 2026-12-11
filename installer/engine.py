@@ -11,7 +11,13 @@
 # Everything can be run again: what is already done is skipped or simply done again.
 import hashlib
 import re
+import sys
 import time
+
+MAC = sys.platform == "darwin"
+PC = "Mac" if MAC else "PC"
+WIFI_MENU = "the Wi-Fi menu at the top right of the screen" if MAC else "the Windows Wi-Fi list"
+WIFI_ICON = "the Wi-Fi icon in the menu bar" if MAC else "the Wi-Fi icon in the taskbar"
 
 STEPS = ["Connect to the controller", "Look for the Solo", "Open Solo 4", "Install on the controller",
          "Install on the Solo", "Restart and check"]
@@ -77,7 +83,7 @@ class Setup(object):
             except LinkError as e:
                 self.ui.log("copy to the %s: %s" % (dev, e))
             self.sleep(5)
-        raise Stop("Copying to the %s failed. Move the PC closer and run this again." % dev)
+        raise Stop("Copying to the %s failed. Move the %s closer and run this again." % (dev, PC))
 
     def wait_for(self, test, minutes, every=10):
         end = self.clock() + minutes * 60
@@ -114,8 +120,8 @@ class Setup(object):
     def connect(self):
         ui = self.ui
         if not self.link.up("controller") and not self.link.join(None):
-            ui.say("Switch the controller on and connect this PC to its Wi-Fi: click the Wi-Fi icon in the "
-                   "taskbar and choose SoloLink_...  This goes on by itself once you are connected.")
+            ui.say("Switch the controller on and connect this %s to its Wi-Fi: click %s and choose "
+                   "SoloLink_...  This goes on by itself once you are connected." % (PC, WIFI_ICON))
             if not self.wait_for(lambda: self.link.up("controller") or self.link.join(None), 15, 5):
                 raise Stop("No controller found. Nothing was changed.")
         ui.say("Connected. Reading the controller...")
@@ -299,7 +305,7 @@ class Setup(object):
             return self.is_new("controller")
         if not self.wait_for(controller, 12, 12):
             ui.say("Still waiting for the controller. Look at its screen, and leave it on. If it shows its normal "
-                   "screen, connect this PC to %s in the Windows Wi-Fi list (standard password)." % (self.ssid or "its Wi-Fi"))
+                   "screen, connect this %s to %s in %s (standard password)." % (PC, self.ssid or "its Wi-Fi", WIFI_MENU))
             if not self.wait_for(controller, 25, 12):
                 raise Stop("The controller did not come back with Open Solo 4. Leave it on, look at its screen, then run this again.")
 

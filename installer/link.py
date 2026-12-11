@@ -1,11 +1,13 @@
-# link.py   the setup's connection to the controller and the Solo: Windows Wi-Fi (netsh) and
-# SSH (paramiko). Both devices come with the same published factory login; the setup tries
+# link.py   the setup's connection to the controller and the Solo: Wi-Fi (netsh on Windows,
+# networksetup on a Mac) and SSH (paramiko). Both devices come with the same published factory login; the setup tries
 # that first, like Solo Web Utility's installer does, and asks only if it was changed.
 # Nothing is stored: no password, no key, no host key (all SoloLinks use the same addresses).
+import json
 import os
 import re
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from xml.sax.saxutils import escape
@@ -87,6 +89,97 @@ class Wifi(object):
     def restore(self):
         if self.before:
             netsh("connect", "name=" + self.before)
+
+
+def mac(*args):
+    """A macOS command: (return code, output)."""
+    try:
+        r = subprocess.run(args, capture_output=True, timeout=40)
+        return r.returncode, r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace")
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+
+
+class MacWifi(object):
+    """The same as Wifi, with networksetup. Recent macOS hides the names of networks in reach from
+    programs without the location permission: then nothing is found, and the setup asks the owner
+    to pick SoloLink_... in the Wi-Fi menu (engine.connect), which it notices by itself."""
+    def __init__(self, ui):
+        self.ui = ui
+        self.dev = self.device()
+        now = self.current()
+        self.before = now if now and not now.startswith("SoloLink") else None
+        self.choice = None
+        self.reset = set()
+
+    @staticmethod
+    def device():
+        out = mac("networksetup", "-listallhardwareports")[1]
+        m = re.search(r"Hardware Port: (?:Wi-Fi|AirPort)\s*\nDevice: (\S+)", out)
+        return m.group(1) if m else "en0"
+
+    def current(self):
+        out = mac("networksetup", "-getairportnetwork", self.dev)[1]
+        m = re.search(r"Current (?:Wi-Fi|AirPort) Network: (.+)", out)
+        if m:
+            return m.group(1).strip()
+        m = re.search(r"(?m)^\s*SSID : (.+)$", mac("ipconfig", "getsummary", self.dev)[1])
+        return m.group(1).strip() if m and "redacted" not in m.group(1) else None
+
+    def in_reach(self):
+        rc, out = mac("system_profiler", "SPAirPortDataType", "-json")
+        names = set()
+        try:
+            for card in json.loads(out)["SPAirPortDataType"][0]["spairport_airport_interfaces"]:
+                for key in ("spairport_current_network_information", "spairport_airport_other_local_wireless_networks"):
+                    nets = card.get(key) or []
+                    for n in nets if isinstance(nets, list) else [nets]:
+                        if isinstance(n, dict) and n.get("_name"):
+                            names.add(n["_name"])
+        except (ValueError, KeyError, IndexError, TypeError):
+            pass
+        return names
+
+    def saved(self, ssid):
+        out = mac("networksetup", "-listpreferredwirelessnetworks", self.dev)[1]
+        return ssid in [l.strip() for l in out.splitlines()[1:]]
+
+    def join(self, ssid=None, factory=False):
+        if not ssid:
+            found = sorted(s for s in self.in_reach() if s.startswith("SoloLink"))
+            if not found:
+                return False
+            if self.choice in found:
+                ssid = self.choice
+            elif len(found) > 1:
+                self.choice = ssid = self.ui.ask("Which controller?", "More than one is switched on.", [(s, s) for s in found[:6]])
+                if ssid not in found:
+                    raise Stop("Nothing was changed.")
+            else:
+                ssid = found[0]
+        if not re.match(r"^[A-Za-z0-9_ -]{1,32}$", ssid):
+            return False
+        # A saved network keeps its password (in the keychain); a new one, or one whose password
+        # was reset by the update, gets the factory password.
+        if self.saved(ssid) and not (factory and ssid not in self.reset):
+            mac("networksetup", "-setairportnetwork", self.dev, ssid)
+        else:
+            mac("networksetup", "-setairportnetwork", self.dev, ssid, FACTORY_WIFI)
+            if factory:
+                self.reset.add(ssid)
+        for _ in range(12):
+            time.sleep(2)
+            if port_open(HOST["controller"]):
+                return True
+        return False
+
+    def restore(self):
+        if self.before:
+            mac("networksetup", "-setairportnetwork", self.dev, self.before)
+
+
+if sys.platform == "darwin":
+    Wifi = MacWifi      # noqa: F811
 
 
 def port_open(ip, port=22, timeout=2.0):
