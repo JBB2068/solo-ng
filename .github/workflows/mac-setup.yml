@@ -70,7 +70,7 @@ jobs:
           PY=/Library/Frameworks/Python.framework/Versions/$PYVER/bin/python3
           $PY --version
           $PY -m venv venv
-          venv/bin/pip install -q pyinstaller pillow delocate
+          venv/bin/pip install -q pyinstaller pillow
 
       - name: paramiko for both kinds of Mac
         run: |
@@ -81,7 +81,14 @@ jobs:
           # cffi has no universal2 wheel: fuse its two halves
           venv/bin/pip download -q --no-deps $U --platform macosx_11_0_arm64 -d arm cffi
           venv/bin/pip download -q --no-deps $U --platform macosx_10_13_x86_64 --platform macosx_10_9_x86_64 -d x86 cffi
-          venv/bin/delocate-merge arm/cffi-*.whl x86/cffi-*.whl -w fat
+          mkdir a x
+          unzip -q arm/cffi-*.whl -d a
+          unzip -q x86/cffi-*.whl -d x
+          for so in $(cd a && find . -name '*.so'); do lipo -create a/$so x/$so -output a/$so; done
+          lipo -archs a/_cffi_backend*.so
+          W=$(basename arm/cffi-*.whl | sed 's/macosx_[0-9_]*_arm64/macosx_11_0_universal2/')
+          sed -i '' 's/macosx_[0-9_]*_arm64/macosx_11_0_universal2/' a/cffi-*.dist-info/WHEEL
+          (cd a && zip -qr ../fat/$W .)
           venv/bin/pip install -q fat/*.whl
           venv/bin/pip download -q --no-deps $U --platform macosx_10_9_universal2 --platform macosx_10_10_universal2 --platform macosx_10_12_universal2 --platform macosx_11_0_universal2 -d wh paramiko bcrypt cryptography pynacl invoke pycparser
           venv/bin/pip install -q --no-index --find-links wh --find-links fat paramiko
