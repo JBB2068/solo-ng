@@ -1,0 +1,136 @@
+diff -ru a/src/flightmanager.cpp b/src/flightmanager.cpp
+--- a/src/flightmanager.cpp	2026-12-08 12:30:38.589844514 -0600
++++ b/src/flightmanager.cpp	2026-12-08 12:30:38.590048414 -0600
+@@ -479,6 +479,20 @@
+             onBatteryChanged(battLevel);
+             telemetryVals.battLevel = battLevel;
+         }
++
++        {
++            // Solo-NG: vehicle battery voltage next to the satellite count;
++            // redraw only when the shown tenth of a volt changes
++            uint16_t mv = mavlink_msg_sys_status_get_voltage_battery(msg);
++            Telemetry nv = telemetryVals;
++            nv.battMillivolts = mv;
++            bool changed = nv.battVoltageInitialized() != telemetryVals.battVoltageInitialized() ||
++                           nv.battDecivolts() != telemetryVals.battDecivolts();
++            telemetryVals.battMillivolts = mv;
++            if (changed) {
++                Ui::instance.pendEvent(Event::GpsNumSatellitesChanged);
++            }
++        }
+         break;
+ 
+     case MAVLINK_MSG_ID_COMMAND_ACK:
+diff -ru a/src/telemetry.h b/src/telemetry.h
+--- a/src/telemetry.h	2026-12-08 12:30:38.589570214 -0600
++++ b/src/telemetry.h	2026-12-08 12:30:38.589707714 -0600
+@@ -41,6 +41,9 @@
+ 
+     uint16_t ekfFlags;
+ 
++    // Solo-NG: SYS_STATUS voltage_battery, mV (0xffff = not known)
++    uint16_t battMillivolts;
++
+     int8_t flightBatteryDisplay() const {
+         // if uninitialized, show as 0
+         return clamp(battLevel, int8_t(0), int8_t(100));
+@@ -58,6 +61,15 @@
+         return numSatellites != 0xff;
+     }
+ 
++    bool battVoltageInitialized() const {
++        return battMillivolts != 0xffff && battMillivolts != 0;
++    }
++
++    // tenths of a volt, as shown
++    unsigned battDecivolts() const {
++        return (battMillivolts + 50) / 100;
++    }
++
+     bool ekfFlagsInitialized() const {
+         return ekfFlags != 0xffff;
+     }
+@@ -75,6 +87,7 @@
+         rssi = SCHAR_MAX;       // uninitialized
+         numSatellites = 0xff;   // uninitialized
+         ekfFlags = EKF_UNINIT;  // uninitialized
++        battMillivolts = 0xffff; // uninitialized
+         altitude = 0;
+         airSpeed = 0;
+         groundSpeed = 0;
+diff -ru a/src/ui_topbar.cpp b/src/ui_topbar.cpp
+--- a/src/ui_topbar.cpp	2026-12-08 12:30:38.590222414 -0600
++++ b/src/ui_topbar.cpp	2026-12-08 12:30:38.590329014 -0600
+@@ -5,6 +5,18 @@
+ 
+ #include <stdio.h>
+ 
++// Solo-NG: the vehicle battery voltage sits right of the satellite count,
++// and the shot name is centred in the space left before the battery icon.
++static const unsigned NumSatsX = 33;
++static const unsigned VoltGap = 5;
++static const unsigned ShotFrameRight = 238;
++
++static unsigned shotFrameX()
++{
++    const Gfx::FontAsset & f = Helvetica16;
++    return NumSatsX + Gfx::stringWidth("00", f) + VoltGap + Gfx::stringWidth("00.0V", f) + 3;
++}
++
+ UiTopBar::UiTopBar() :
+     shotNameDirty(true),
+     gpsDirty(true),
+@@ -75,16 +87,27 @@
+             char numbuf[32];
+             const Gfx::FontAsset & f = Helvetica16;
+ 
+-            const unsigned x = 33;
++            const unsigned x = NumSatsX;
+             const unsigned y = Row1Y - 2;
+-            const unsigned eraseW = Gfx::stringWidth("000", f);
++            // Solo-NG: erase the count and the voltage after it
++            const unsigned eraseW = shotFrameX() - NumSatsX;
+ 
+             Gfx::fillRect(Gfx::Rect(x, y, eraseW, f.ascent), UiColor::Black);
+ 
+             sprintf(numbuf, "%d", tv.numSatellites);
+             uint16_t fgcolor = tv.hasGpsFix() ? UiColor::Gray : UiColor::Red;
+             uint16_t bgcolor = UiColor::Black;
+-            Gfx::write(x, y, numbuf, f, &fgcolor, &bgcolor);
++            unsigned vx = Gfx::write(x, y, numbuf, f, &fgcolor, &bgcolor);
++
++            // Solo-NG: vehicle battery voltage (SYS_STATUS), red at 20 % or less
++            if (tv.battVoltageInitialized()) {
++                char vbuf[16];
++                const unsigned dv = tv.battDecivolts();
++                sprintf(vbuf, "%u.%uV", dv / 10, dv % 10);
++                uint16_t vcolor = (tv.flightBatteryInitialized() && tv.battLevel <= 20) ?
++                                  UiColor::Red : UiColor::Gray;
++                Gfx::write(vx + VoltGap, y, vbuf, f, &vcolor, &bgcolor);
++            }
+         }
+     }
+ 
+@@ -194,14 +217,17 @@
+ {
+     const Gfx::FontAsset & f = Helvetica16;
+     const unsigned shotFrameY = 5;
+-    const unsigned shotFrameX = 84;
+-    const unsigned totalW = (Gfx::WIDTH/2 - shotFrameX) * 2;
++    // Solo-NG: centred between the voltage and the battery icon (was 84..236,
++    // centred on the screen)
++    const unsigned x0 = shotFrameX();
++    const unsigned totalW = ShotFrameRight - x0;
+ 
+     // XXX: would like to draw grey bg here as in spec,
+     //      but font color mapping is not currently working for
+     //      white on arbitrary bg.
+     //      just do white on black for now.
+ 
+-    Gfx::fillRect(Gfx::Rect(shotFrameX, shotFrameY, totalW, 32), UiColor::Black);
+-    Gfx::writeCanvasCenterJustified(shotFrameY + 10, shotName, f);
++    Gfx::fillRect(Gfx::Rect(x0, shotFrameY, totalW, 32), UiColor::Black);
++    const unsigned w = Gfx::stringWidth(shotName, f);
++    Gfx::write(w < totalW ? x0 + (totalW - w) / 2 : x0, shotFrameY + 10, shotName, f);
+ }

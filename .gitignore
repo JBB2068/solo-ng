@@ -1,0 +1,41 @@
+# Keys and secrets never go in git
+*.key
+gs.key
+drone.key
+config/keys/
+target-root/opt/solo-openipc/keys/*
+!target-root/opt/solo-openipc/keys/.gitkeep
+# SSH / TLS private keys and credential files
+id_rsa*
+id_ed25519*
+id_ecdsa*
+*_rsa
+*_rsa.*
+*.pem
+*.ppk
+*.p12
+*.pfx
+.env
+.env.*
+# Controller configs that hold the Wi-Fi passphrase
+hostapd.conf
+wpa_supplicant.conf
+# Local Claude settings
+.claude/settings.local.json
+# Controller backups (secrets, large images); only README.md is tracked
+backup/**/*.tar
+backup/**/*.tar.gz
+# Build outputs
+build/out/
+build/src/
+*.o
+*.a
+*.so
+__pycache__/
+build/hdmi_osd/font_atlas.h
+build/hdmi_osd/hdmi_osd
+build/hdmi_osd/hdmi_osd.arm
+# This owner's controller settings (make-package / install-controller)
+config/local/
+# Host keys of controllers set up with install-controller.ps1
+scripts/host/known_hosts_SoloLink_*

@@ -1,0 +1,13 @@
+#!/bin/sh
+# /opt/solo-openipc/bin/psplash-openipc
+# Boot splash for the Solo-NG ground station. install-boot-splash.sh points
+# /usr/bin/psplash here, so /etc/init.d/psplash.sh (rcS S00) runs it instead of
+# Open Solo's psplash-default ("Please wait booting").
+# It draws the Solo-NG image once and exits. With no psplash FIFO, the
+# psplash-write calls from the rc scripts fail silently (O_NONBLOCK open).
+# Arguments (--angle N) are ignored; the image is already landscape.
+SPLASH=/opt/solo-openipc/share/solo-ng.fb.gz
+# (the script keeps its old name: /usr/bin/psplash links to it)
+[ -r $SPLASH ] || SPLASH=/opt/solo-openipc/share/openipc.fb.gz
+[ -r $SPLASH ] && [ -w /dev/fb0 ] && zcat $SPLASH > /dev/fb0
+exit 0

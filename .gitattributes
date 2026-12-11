@@ -1,0 +1,13 @@
+*.sh text eol=lf
+*.py text eol=lf
+ssh_config text eol=lf
+*.cmd text eol=crlf
+*.conf text eol=lf
+psplash-openipc text eol=lf
+Makefile text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.patch text eol=lf
+*.cpp text eol=lf
+scripts/target/fixtures/*.txt text eol=lf
+*.bin binary

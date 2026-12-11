@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solo-NG GS settings</title>
+<style>
+  :root { --bg:#111; --panel:#1c1c1e; --line:#333; --text:#eee; --muted:#999; --accent:#4caf50; --warn:#ffb300; --bad:#ef5350; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.4 -apple-system, system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { position:sticky; top:0; z-index:2; background:#000; padding:10px 14px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--line); }
+  header h1 { font-size:17px; margin:0; }
+  #modeTag { font-size:13px; padding:3px 8px; border-radius:10px; background:var(--line); }
+  main { padding:10px; max-width:640px; margin:auto; }
+  section { background:var(--panel); border-radius:10px; padding:12px 14px; margin-bottom:12px; }
+  h2 { font-size:15px; margin:0 0 8px; color:var(--accent); }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:6px 0; border-top:1px solid var(--line); }
+  .row:first-of-type { border-top:none; }
+  .row label { flex:1; }
+  .hint { color:var(--muted); font-size:12px; }
+  input, select { font-size:15px; background:#000; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px; }
+  input[type=number] { width:80px; } input[type=text] { width:170px; }
+  button { font-size:15px; border:0; border-radius:8px; padding:10px 14px; background:var(--accent); color:#000; font-weight:600; }
+  button.sec { background:var(--line); color:var(--text); }
+  button.warn { background:var(--warn); }
+  .btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  td, th { padding:4px 3px; text-align:center; border-top:1px solid var(--line); }
+  th { color:var(--muted); font-weight:normal; }
+  td select, td input { width:100%; padding:4px 2px; font-size:13px; }
+  .kv { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; font-size:14px; }
+  .kv div:nth-child(odd) { color:var(--muted); }
+  .ok { color:var(--accent); } .warnc { color:var(--warn); } .badc { color:var(--bad); }
+  pre { background:#000; padding:8px; border-radius:6px; overflow:auto; font-size:12px; }
+  #toast { position:fixed; left:10px; right:10px; bottom:14px; padding:12px; border-radius:8px; background:#333; display:none; z-index:3; }
+</style>
+</head>
+<body>
+<header><h1>Solo-NG ground station</h1><span id="modeTag">…</span></header>
+<main>
+
+<section>
+  <h2>Status</h2>
+  <div class="kv" id="status"></div>
+  <div class="btns">
+    <button id="btnVideo">Back to video</button>
+  </div>
+  <p class="hint" id="modeHint">Settings mode pauses Solo-NG video so this page can use the Wi-Fi card. On the controller, hold
+  <b>Preset 1 + Preset 2</b> for 3 seconds to enter or leave it. "Back to video" ends this Wi-Fi connection.</p>
+</section>
+
+<section>
+  <h2>Vehicle</h2>
+  <div class="row"><label>At power-on<div class="hint">how the controller starts</div></label><select id="VEHICLE"><option value="camera">OpenIPC 5 GHz (camera)</option><option value="solo_ng">WFB-NG 2.4 GHz (Solo)</option><option value="solo">Stock SoloLink</option><option value="ask">Ask at bootup</option></select></div>
+  <div class="row"><label>Camera channel<div class="hint">OpenIPC 5 GHz only; the Solo uses Radio link &gt; Channel</div></label><select id="CAMERA_CHANNEL"></select></div>
+  <div class="btns">
+    <button id="btnVehSave">Save (next power-on)</button>
+    <button class="sec" id="btnVehNow">Save and switch now</button>
+  </div>
+  <p class="hint"><b>OpenIPC 5 GHz:</b> for a copter with an OpenIPC air unit (Sphere Link) and no Solo. The controller
+  goes straight into Solo-NG on the camera channel: video, sticks and telemetry over WFB-NG, and the camera's IP tunnel
+  (camera at 10.5.0.10). It never falls back to stock, and A + B doesn't switch. Needs the 5.8 GHz card; without it the
+  controller stays in Solo mode. To get back here, hold Preset 1 + Preset 2 (settings mode).
+  <b>WFB-NG 2.4 GHz:</b> the 3DR Solo over WFB-NG. The controller pairs with the Solo as usual, then switches both to
+  Solo-NG by itself (what A + B does), trying for 3 minutes; if the Solo doesn't agree it stays a normal Solo controller.
+  <b>Stock SoloLink:</b> a normal Solo controller; hold A + B for 3 s to switch the controller and the Solo to Solo-NG and
+  back. <b>Ask at bootup:</b> the controller screen asks at power-on: A = OpenIPC 5 GHz, B = WFB-NG 2.4 GHz, Pause = Stock
+  SoloLink; no answer in 30 s = Stock SoloLink.</p>
+</section>
+
+<section>
+  <h2>Radio link</h2>
+  <div class="row"><label>Channel<div class="hint">must match the Solo / air unit; 1-13 for the stock 2.4 GHz cards</div></label><select id="CHANNEL"></select></div>
+  <div class="row"><label>Bandwidth</label><select id="BANDWIDTH"><option>HT20</option><option>HT40+</option><option>HT40-</option></select></div>
+  <div class="row"><label>link_id<div class="hint">OpenIPC default 7669206</div></label><input type="number" id="LINK_ID" min="0" max="16777215" style="width:120px"></div>
+  <div class="row"><label>Uplink MCS<div class="hint">0 = longest range</div></label><select id="MAV_MCS"></select></div>
+  <div class="row"><label>Uplink FEC k / n</label><span><input type="number" id="MAV_FEC_K" min="1" max="32"> / <input type="number" id="MAV_FEC_N" min="1" max="32"></span></div>
+  <p class="hint">Video bitrate, resolution and downlink MCS are set on the air unit, not here. See "Solo" and "Air unit" below.</p>
+</section>
+
+<section>
+  <h2>Video link: latency ↔ range</h2>
+  <input type="range" id="lpSlider" min="1" max="5" step="1" value="3" style="width:100%">
+  <div style="display:flex;justify-content:space-between" class="hint"><span>Lowest latency</span><span>Longest range</span></div>
+  <div class="kv" id="lpInfo" style="margin-top:8px"></div>
+  <div class="btns"><button id="btnLp">Apply to Solo and controller</button></div>
+  <p class="hint">For the Solo as the air side. Each step sets the Solo's injection rate, video bitrate, starting FEC and
+  send buffer, and the range the controller's adaptive FEC may use. Toward range: slower, sturdier radio rate, lower
+  bitrate, more FEC. Toward latency: the opposite, with less margin before the picture breaks up. The sticks and
+  telemetry link always stay on their longest-range settings. Needs Solo (stock) mode with the Solo paired; applies at
+  the next A + B switch.</p>
+</section>
+
+<section>
+  <h2>Solo (air side)</h2>
+  <div class="kv" id="solo"></div>
+  <p class="hint">Reachable in Solo (stock) mode while the Solo is paired. Channel, bandwidth, link_id and drone.key must be the
+  same on both sides, or A + B can't switch to Solo-NG. Saving a changed link setting above, or a new key pair, copies it
+  to the Solo. Changes on the Solo apply at its next switch to Solo-NG.</p>
+  <div id="soloEdit" style="display:none">
+    <div class="row"><label>Video<div class="hint">off = telemetry and sticks only</div></label><select id="S_VIDEO"><option value="1">On</option><option value="0">Off</option></select></div>
+    <div class="row"><label>Video bitrate (kbit/s)</label><input type="number" id="S_VIDEO_BITRATE" min="500" max="12000" step="100"></div>
+    <div class="row"><label>Keyframe every (frames)</label><input type="number" id="S_VIDEO_GOP" min="5" max="120"></div>
+    <div class="row"><label>Video FEC k / n</label><span><input type="number" id="S_VIDEO_FEC_K" min="1" max="32"> / <input type="number" id="S_VIDEO_FEC_N" min="1" max="32"></span></div>
+    <div class="row"><label>Injection rate (Mbps)<div class="hint">lower = more range, less video; blank = 1 Mbps</div></label><select id="S_INJECT_RATE"><option value="">—</option><option>6</option><option>9</option><option>12</option><option>18</option><option>24</option><option>36</option><option>48</option><option>54</option></select></div>
+    <div class="row"><label>TX power (mBm)<div class="hint">2000 = 20 dBm; blank = driver default</div></label><input type="number" id="S_TXPOWER_MBM" min="0" max="3000" step="100"></div>
+    <div class="btns">
+      <button id="btnSoloSave">Save to Solo</button>
+      <button class="sec" id="btnSoloSync">Copy link settings and key</button>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Sticks and RC channels</h2>
+  <table>
+    <thead><tr><th>Ch</th><th>Source</th><th>Rev</th><th>Trim µs</th><th>Travel %</th></tr></thead>
+    <tbody id="rcTable"></tbody>
+  </table>
+  <div class="row"><label>RC rate (Hz)</label><input type="number" id="RC_RATE_HZ" min="20" max="50"></div>
+  <h2 style="margin-top:12px">Flight mode buttons</h2>
+  <p class="hint">Each button has three triggers: <b>Press</b> (a click), <b>Short hold</b> (held ½ to 2½ s, acts on release)
+  and <b>Long hold</b> (held 3 s). Each can select an ArduCopter mode, sent straight to the flight controller. "Slot" entries
+  move the RC mode channel instead (FLTMODE1-6). Fly is fixed, as on the stock Solo: a click is Loiter, a hold arms,
+  takes off, or in the air lands, as on the stock Solo. Land is not offered for other buttons. A + B long
+  hold together switches back to stock Solo, so a long-hold mode on A or B waits 1.5 s to tell the two apart.</p>
+  <table>
+    <thead><tr><th>Button</th><th>Press</th><th>Short hold</th><th>Long hold</th></tr></thead>
+    <tbody id="modeBtns"></tbody>
+  </table>
+  <h2 style="margin-top:12px">Plane mode buttons (auto-selected for ArduPlane)</h2>
+  <table>
+    <thead><tr><th>Button</th><th>Press</th><th>Short hold</th><th>Long hold</th></tr></thead>
+    <tbody id="planeModeBtns"></tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Controller screen and power</h2>
+  <div class="row"><label>Idle screen<div class="hint">pre-flight screen instead of "Waiting for Solo"</div></label><select id="IDLE_SCREEN"><option value="1">On</option><option value="0">Off</option></select></div>
+  <div class="row"><label>Top-bar text</label><input type="text" id="IDLE_TEXT" maxlength="20"></div>
+  <div class="row"><label>Idle sleep (min)<div class="hint">then the controller's own power-off runs; 0 = never</div></label><input type="number" id="IDLE_SLEEP_MIN" min="0" max="240"></div>
+  <div class="row"><label>Record when armed<div class="hint">auto-start/stop DVR on arm/disarm</div></label><select id="DVR_AUTO_ARM"><option value="1">On</option><option value="0">Off</option></select></div>
+  <div class="row"><label>Start video at boot</label><select id="BOOT_VIDEO"><option value="0">No (Wi-Fi stays on)</option><option value="auto">If the card can use the channel</option><option value="1">Yes</option></select></div>
+  <div class="row"><label>Page PIN<div class="hint">blank = none (Wi-Fi password only)</div></label><input type="text" id="SETTINGS_PIN" inputmode="numeric" maxlength="8" placeholder="unchanged"></div>
+</section>
+
+<section>
+  <h2>HDMI flight display (OSD)</h2>
+  <div class="row"><label>OSD</label><select id="OSD"><option value="1">On</option><option value="0">Off</option></select></div>
+  <div class="row"><label>Look</label><select id="OSD_STYLE"><option value="panels">Panels</option><option value="classic">Classic text</option></select></div>
+  <div class="row"><label>Units</label><select id="OSD_UNITS"><option value="metric">Metric</option><option value="imperial">Imperial</option></select></div>
+  <div class="row"><label>Altitude and distance</label><select id="OSD_DIST_UNIT"><option value="">As units</option><option value="m">m / km</option><option value="ft">ft / mi</option></select></div>
+  <div class="row"><label>Speed</label><select id="OSD_SPEED_UNIT"><option value="">As units</option><option value="ms">m/s</option><option value="kmh">km/h</option><option value="mph">mph</option><option value="kn">knots</option></select></div>
+  <div class="row"><label>Temperature</label><select id="OSD_TEMP_UNIT"><option value="">As units</option><option value="c">°C</option><option value="f">°F</option></select></div>
+  <div class="row"><label>Text size</label><select id="OSD_TEXT_SIZE"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select></div>
+  <div class="row"><label>Background</label><select id="OSD_BG"><option value="dark">Dark</option><option value="grey">Grey</option><option value="blue">Blue</option><option value="none">None</option></select></div>
+  <div class="row osd-p"><label>Opacity<div class="hint" id="opValP"></div></label><input type="range" id="OSD_OPACITY" min="10" max="100" step="5" style="width:160px"></div>
+  <div class="row osd-c"><label>Background opacity<div class="hint" id="opVal"></div></label><input type="range" id="OSD_BG_OPACITY" min="0" max="100" step="5" style="width:160px"></div>
+  <div id="osdPrev" style="position:relative;margin-top:8px;aspect-ratio:16/9;border-radius:6px;overflow:hidden;background:linear-gradient(#5b8fd6,#a9cbe0 55%,#5f8c45 55%,#3f6a30);font-family:system-ui,sans-serif;color:#f5f7fa">
+    <div id="osdPrevPanels"></div>
+    <span id="osdPrevBox" style="position:absolute;left:4%;top:5%;padding:3px 8px;font:bold 15px monospace;color:#f5f5f5;text-shadow:0 0 2px #000,0 0 2px #000">LOITER <span style="background:#cd2626;padding:0 4px">ARMED</span> &nbsp;23<span style="color:#a5b2be">m</span> 41<span style="color:#a5b2be">km/h</span></span>
+  </div>
+  <p class="hint">Takes effect the next time video starts (Solo-NG mode, or "Back to video"). Panels is the HDMI overlay
+  from SoloWebUtility2; its opacity is the whole overlay over the video. Classic: text with a background box made of a fine
+  dot pattern over the video. The preview is approximate.</p></section>
+
+<div class="btns" style="margin-bottom:12px">
+  <button id="btnSave">Save and apply</button>
+  <button class="sec" id="btnReload">Discard changes</button>
+</div>
+
+<section>
+  <h2>Link keys</h2>
+  <div class="kv" id="keys"></div>
+  <p class="hint">The controller uses <b>gs.key</b>; the air unit needs the matching <b>drone.key</b> in /etc/drone.key.
+  Generating a new pair replaces both, so the air unit stops working until it gets the new drone.key. Old keys are kept on the controller.</p>
+  <div class="btns">
+    <button class="sec" id="dlGs">Download gs.key</button>
+    <button class="sec" id="dlDrone">Download drone.key</button>
+    <button class="sec" id="upGs">Upload gs.key</button>
+    <button class="warn" id="genKeys">Generate new pair</button>
+  </div>
+  <input type="file" id="upFile" style="display:none">
+</section>
+
+<section>
+  <h2>Air unit</h2>
+  <p class="hint">These must match on the OpenIPC air unit (/etc/wfb.yaml or /etc/wfb.conf, and majestic for video).</p>
+  <pre id="airSnippet"></pre>
+</section>
+
+<section>
+  <h2>Camera firmware (5.8 GHz OTA)</h2>
+  <div class="kv" id="camFw"></div>
+  <p class="hint">Updates an already-flashed OpenIPC wfbng camera (<code>10.5.0.10</code>) over the 5.8 GHz link,
+  keeping its <code>drone.key</code>, <code>wfb.yaml</code>, and SSH keys. Needs the 5.8 GHz card; progress appears on
+  the controller screen.</p>
+  <div class="btns">
+    <button class="sec" id="upCamFw">Upload .tgz firmware</button>
+    <button class="warn" id="flashCam">Flash camera over 5.8 GHz</button>
+  </div>
+  <input type="file" id="camFwFile" accept=".tgz,.tar.gz" style="display:none">
+</section>
+
+<section>
+  <h2>Recordings (DVR) &amp; Flight Logs (.tlog)</h2>
+  <div class="kv" id="dvrInfo"></div>
+  <div id="dvrList" class="hint">Loading…</div>
+  <div class="btns">
+    <button class="sec" id="dvrRefresh">Refresh</button>
+    <button class="warn" id="dvrClear">Delete all video</button>
+  </div>
+  <h3 style="margin-top:14px">Telemetry Logs (.tlog)</h3>
+  <div id="tlogList" class="hint">Loading…</div>
+  <div class="btns">
+    <button class="warn" id="tlogClear">Delete all .tlog</button>
+  </div>
+</section>
+
+</main>
+<div id="toast"></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const CH = ["1","2","3","4","5","6","7","8","9","10","11","12","13","36","40","44","48","149","153","157","161","165"];
+const FREQ = {"1":2412,"2":2417,"3":2422,"4":2427,"5":2432,"6":2437,"7":2442,"8":2447,"9":2452,"10":2457,"11":2462,"12":2467,"13":2472,"36":5180,"40":5200,"44":5220,"48":5240,"149":5745,"153":5765,"157":5785,"161":5805,"165":5825};
+const SRC = ["roll","pitch","throttle","yaw","mode","tilt","paddle","pause","release","ignore"];
+// Fly is fixed (click Loiter, hold arm / take off / land); landing in place is Fly hold only.
+const MODEBTN = {rtl:"Home",loiter:"Pause",a:"A",b:"B"};
+const TRIG = ["press","short","long"];
+const COPTER_MODES = ["STABILIZE","ACRO","ALT_HOLD","AUTO","GUIDED","LOITER","RTL","CIRCLE","DRIFT","SPORT","FLIP",
+  "AUTOTUNE","POSHOLD","BRAKE","THROW","GUIDED_NOGPS","SMART_RTL","FLOWHOLD","FOLLOW","ZIGZAG","SYSTEMID","AUTO_RTL"];
+const PLANE_MODES = ["MANUAL","CIRCLE","STABILIZE","TRAINING","ACRO","FBWA","FBWB","CRUISE",
+  "AUTOTUNE","AUTO","RTL","LOITER","TAKEOFF","AVOID_ADSB","GUIDED",
+  "QSTABILIZE","QHOVER","QLOITER","QLAND","QRTL","QAUTOTUNE","QACRO","THERMAL"];
+const MODE_OPTS = `<option value="">—</option>` + COPTER_MODES.map(m => `<option value="${m}">${m.replace(/_/g," ")}</option>`).join("")
+  + [1,2,3,4,5,6].map(n => `<option value="slot${n}">Slot ${n} (ch5)</option>`).join("");
+const PLANE_MODE_OPTS = `<option value="">—</option>` + PLANE_MODES.map(m => `<option value="${m}">${m.replace(/_/g," ")}</option>`).join("")
+  + [1,2,3,4,5,6].map(n => `<option value="slot${n}">Slot ${n} (ch5)</option>`).join("");
+const OSD_KEYS = ["OSD","OSD_STYLE","OSD_UNITS","OSD_DIST_UNIT","OSD_SPEED_UNIT","OSD_TEMP_UNIT","OSD_TEXT_SIZE","OSD_BG","OSD_OPACITY","OSD_BG_OPACITY"];
+const OSD_BG_RGB = {dark:"18,20,26", grey:"62,66,74", blue:"16,34,70"};
+// panel colour as hdmi_osd shows it: its panel fill (14,18,26 @ 175) over the shade OSD_BG picks
+const OSD_PANEL_RGB = {dark:"31,37,48", grey:"47,53,64", blue:"25,39,66"};
+function osdPreview() {
+  const panels = $("OSD_STYLE").value !== "classic", bg = $("OSD_BG").value, sz = $("OSD_TEXT_SIZE").value;
+  document.querySelectorAll(".osd-p").forEach(e => e.style.display = panels ? "" : "none");
+  document.querySelectorAll(".osd-c").forEach(e => e.style.display = panels ? "none" : "");
+  const b = $("osdPrevBox"), p = $("osdPrevPanels"), op = +$("OSD_BG_OPACITY").value;
+  $("opVal").textContent = bg === "none" ? "no background" : op + "%";
+  $("opValP").textContent = $("OSD_OPACITY").value + "%";
+  b.style.display = panels ? "none" : "";
+  b.style.background = bg === "none" ? "transparent" : `rgba(${OSD_BG_RGB[bg] || OSD_BG_RGB.dark},${op / 100})`;
+  b.style.fontSize = {s:"12px", m:"15px", l:"19px"}[sz] || "15px";
+  if (!panels) { p.innerHTML = ""; return; }
+  // the panel layout, in % of a 1280x720 screen, scaled around each corner like hdmi_osd
+  const imp = $("OSD_UNITS").value === "imperial", du = $("OSD_DIST_UNIT").value || (imp ? "ft" : "m"),
+        su = $("OSD_SPEED_UNIT").value || (imp ? "mph" : "ms"), tu = $("OSD_TEMP_UNIT").value || (imp ? "f" : "c");
+  const alt = du === "ft" ? "78.5" : "23.9", spd = {ms:["6.6","m/s"], kmh:["23.8","km/h"], mph:["14.8","mph"], kn:["12.8","kn"]}[su];
+  const s = {s:0.85, m:1, l:1.25}[sz] || 1, w = $("osdPrev").clientWidth || 320, k = w / 1280 * s;
+  const fill = bg === "none" ? "transparent" : `rgb(${OSD_PANEL_RGB[bg]})`;
+  const pan = (ax, ay, x, y, pw, ph, r, html) => {
+    const L = ax + (x - ax) * s, T = ay + (y - ay) * s;
+    return `<div style="position:absolute;left:${L / 12.8}%;top:${T / 7.2}%;width:${pw * s / 12.8}%;height:${ph * s / 7.2}%;` +
+      `border-radius:${r * k}px;background:${fill};display:flex;align-items:center;padding:0 ${14 * k}px;box-sizing:border-box;` +
+      `gap:${8 * k}px;font-size:${16 * k}px;white-space:nowrap">${html}</div>`;
+  };
+  const dim = t => `<span style="color:#aab4c3;font-size:.8em">${t}</span>`, big = t => `<b style="font-size:${48 * k}px;font-weight:600">${t}</b>`;
+  p.innerHTML =
+    pan(24, 22, 24, 22, 224, 52, 26, `<span style="color:#ffc44d">●</span><b style="font-size:1.35em">RTL</b><span style="margin-left:auto">${dim("ARMED")}</span>`) +
+    pan(24, 22, 24, 88, 170, 40, 20, `<span style="color:#6ec4ff">🌡</span>${dim("CPU")}<b style="margin-left:auto">${tu === "f" ? "170°F" : "76°C"}</b>`) +
+    pan(640, 22, 560, 22, 160, 52, 26, `<span style="margin:auto;text-align:center">${dim("HDG")}<br><b>78° E</b></span>`) +
+    pan(1256, 22, 856, 22, 400, 52, 26, `<b style="color:#5cd68c">▪▪▪</b><b>14</b>${dim("3D FIX")}<b style="margin-left:auto">▭ 80%</b>${dim("16.2 V · 10.5 A")}`) +
+    pan(1256, 22, 956, 88, 300, 40, 20, `<b style="color:#5cd68c">▂▄▆</b><b>-61</b>${dim("dBm")}<span style="margin-left:auto;color:#ffc44d;font-size:.8em">FEC 1</span><span style="color:#ff4848;font-size:.8em">LOST 1</span>`) +
+    pan(24, 696, 24, 580, 250, 116, 18, `<span>${dim("ALTITUDE")}<br>${big(alt)} ${dim(du)}</span>`) +
+    pan(640, 696, 530, 628, 220, 68, 18, `<span style="color:#6ec4ff">➤</span><span>${dim("HOME")}<br><b>${du === "ft" ? "66 ft" : "20 m"}</b></span>`) +
+    pan(1256, 696, 1006, 580, 250, 116, 18, `<span>${dim("GROUND SPEED")}<br>${big(spd[0])} ${dim(spd[1])}</span>`);
+  p.style.opacity = $("OSD_OPACITY").value / 100;
+}
+let pin = sessionStorage.getItem("pin") || "";
+let current = null;
+
+function toast(msg, ms) { const t = $("toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", ms || 3000); }
+
+async function api(path, opts) {
+  opts = opts || {}; opts.headers = Object.assign({"X-PIN": pin}, opts.headers || {});
+  const r = await fetch(path, opts);
+  if (r.status === 401) { pin = prompt("PIN") || ""; sessionStorage.setItem("pin", pin); return api(path, opts); }
+  const ct = r.headers.get("Content-Type") || "";
+  const body = ct.indexOf("json") >= 0 ? await r.json() : await r.blob();
+  if (!r.ok) throw new Error(body.error || ("HTTP " + r.status));
+  return body;
+}
+
+function fill() {
+  CH.forEach(c => $("CHANNEL").add(new Option(c + " (" + FREQ[c] + " MHz)", c)));
+  CH.forEach(c => $("CAMERA_CHANNEL").add(new Option(c + " (" + FREQ[c] + " MHz)", c)));
+  for (let m = 0; m <= 7; m++) $("MAV_MCS").add(new Option(String(m), String(m)));
+  let rows = "";
+  for (let i = 0; i < 8; i++) rows += `<tr><td>${i+1}</td><td><select id="map${i}">${SRC.map(s=>`<option>${s}</option>`).join("")}</select></td>`
+    + `<td><input type="checkbox" id="rev${i}"></td><td><input type="number" id="trim${i}" min="-300" max="300"></td>`
+    + `<td><input type="number" id="scale${i}" min="0" max="200"></td></tr>`;
+  $("rcTable").innerHTML = rows;
+  $("modeBtns").innerHTML = Object.keys(MODEBTN).map(b => `<tr><td>${MODEBTN[b]}</td>`
+    + TRIG.map(t => `<td><select id="mb_${b}_${t}">${MODE_OPTS}</select></td>`).join("") + `</tr>`).join("");
+  $("planeModeBtns").innerHTML = Object.keys(MODEBTN).map(b => `<tr><td>${MODEBTN[b]}</td>`
+    + TRIG.map(t => `<td><select id="pmb_${b}_${t}">${PLANE_MODE_OPTS}</select></td>`).join("") + `</tr>`).join("");
+}
+
+function show(s) {
+  current = s;
+  ["CHANNEL","BANDWIDTH","LINK_ID","MAV_MCS","MAV_FEC_K","MAV_FEC_N","RC_RATE_HZ","IDLE_SCREEN","IDLE_TEXT","IDLE_SLEEP_MIN","DVR_AUTO_ARM","BOOT_VIDEO"].concat(OSD_KEYS)
+    .forEach(k => $(k).value = s[k] === undefined ? "" : s[k]);
+  osdPreview();
+  for (let i = 0; i < 8; i++) {
+    $("map"+i).value = s.RC_MAP[i]; $("rev"+i).checked = s.RC_REVERSE.indexOf(i+1) >= 0;
+    $("trim"+i).value = s.RC_TRIM[i]; $("scale"+i).value = s.RC_SCALE[i];
+  }
+  Object.keys(MODEBTN).forEach(b => TRIG.forEach(t => $("mb_"+b+"_"+t).value = ((s.MODE_BUTTONS || {})[b] || {})[t] || ""));
+  Object.keys(MODEBTN).forEach(b => TRIG.forEach(t => $("pmb_"+b+"_"+t).value = ((s.PLANE_MODE_BUTTONS || {})[b] || {})[t] || ""));
+  $("SETTINGS_PIN").value = ""; $("SETTINGS_PIN").placeholder = s.PIN_SET ? "set (unchanged)" : "none";
+  $("VEHICLE").value = s.VEHICLE || "solo";
+  $("CAMERA_CHANNEL").value = s.CAMERA_CHANNEL || "161";
+  airSnippet();
+}
+
+function collect() {
+  const d = {};
+  ["CHANNEL","BANDWIDTH","LINK_ID","MAV_MCS","MAV_FEC_K","MAV_FEC_N","RC_RATE_HZ","IDLE_SCREEN","IDLE_TEXT","IDLE_SLEEP_MIN","DVR_AUTO_ARM","BOOT_VIDEO"].concat(OSD_KEYS)
+    .forEach(k => d[k] = $(k).value);
+  d.RC_MAP = []; d.RC_REVERSE = []; d.RC_TRIM = []; d.RC_SCALE = [];
+  for (let i = 0; i < 8; i++) {
+    d.RC_MAP.push($("map"+i).value); if ($("rev"+i).checked) d.RC_REVERSE.push(i+1);
+    d.RC_TRIM.push($("trim"+i).value); d.RC_SCALE.push($("scale"+i).value);
+  }
+  d.MODE_BUTTONS = {}; Object.keys(MODEBTN).forEach(b => { d.MODE_BUTTONS[b] = {}; TRIG.forEach(t => d.MODE_BUTTONS[b][t] = $("mb_"+b+"_"+t).value); });
+  d.PLANE_MODE_BUTTONS = {}; Object.keys(MODEBTN).forEach(b => { d.PLANE_MODE_BUTTONS[b] = {}; TRIG.forEach(t => d.PLANE_MODE_BUTTONS[b][t] = $("pmb_"+b+"_"+t).value); });
+  if ($("SETTINGS_PIN").value !== "") d.SETTINGS_PIN = $("SETTINGS_PIN").value;
+  return d;
+}
+
+function airSnippet() {
+  const c = $("CHANNEL").value, w = $("BANDWIDTH").value === "HT20" ? 20 : 40, id = $("LINK_ID").value;
+  $("airSnippet").textContent =
+`# /etc/wfb.yaml (newer OpenIPC)
+wireless:
+  channel: ${c}
+  width: ${w}
+broadcast:
+  link_id: ${id}
+  mcs_index: 1
+  stbc: 0
+  ldpc: 0
+
+# /etc/wfb.conf (older OpenIPC)
+channel=${c}
+bandwidth=${w}
+link_id=${id}
+
+# video: H.264 only (the controller can't decode H.265)
+cli -s .video0.codec h264
+cli -s .video0.size 1280x720
+cli -s .video0.fps 30
+cli -s .video0.bitrate 6144
+killall -1 majestic`;
+}
+["CHANNEL","BANDWIDTH","LINK_ID"].forEach(k => document.addEventListener("DOMContentLoaded", () => $(k).addEventListener("change", airSnippet)));
+
+const VEH_NAMES = {camera: "OpenIPC 5 GHz (camera)", solo_ng: "WFB-NG 2.4 GHz (Solo)", solo: "Stock SoloLink",
+                   ask: "Ask at bootup"};
+function n(v, d) { return v === undefined || v === null || v === "" ? (d || "—") : v; }
+
+async function refresh() {
+  try {
+    const s = await api("/api/status");
+    const stock = !s.solo_ng && s.mode !== "settings";
+    $("modeTag").textContent = (s.mode === "settings" ? "Settings mode" : (stock ? "Solo mode" : (s.video_running ? "Video" : "Wi-Fi on")))
+      + (s.camera ? " · camera" : "");
+    $("btnVideo").style.display = stock ? "none" : "";
+    $("modeHint").innerHTML = stock
+      ? "You are in Solo (stock) mode. To fly with Solo-NG, hold <b>A + B</b> for 3 seconds on the controller: the Solo and the controller switch together, and this Wi-Fi network goes away. Hold A + B again to come back."
+      : "Settings mode pauses Solo-NG video so this page can use the Wi-Fi card. On the controller, hold <b>Preset 1 + Preset 2</b> for 3 seconds to enter or leave it. \"Back to video\" ends this Wi-Fi connection.";
+    const rc = s.rc || {}, v = s.video_link || {}, pkt = v.pkt, ants = v.ant || {};
+    const antTxt = Object.keys(ants).map(a => `ant ${a}: ${ants[a].rssi_avg} dBm`).join(", ");
+    const rows = [
+      ["Mode", (s.mode === "settings" ? "Solo-NG settings (video paused)" : (stock ? "Solo (stock SoloLink)" : (s.video_running ? "Solo-NG video running" : "video off, Wi-Fi on")))
+        + (s.camera ? ", OpenIPC camera" : "")],
+      ["At power-on", VEH_NAMES[s.vehicle] || s.vehicle],
+      ["Card can use camera channel " + (current && current.CAMERA_CHANNEL || ""), s.card_camera_channel_ok ? "<span class=ok>yes</span>" : "<span class=warnc>no</span>"],
+      ["5 GHz card", s.card_5ghz ? "<span class=ok>fitted</span>" : "<span class=warnc>not fitted (stock 2.4 GHz card)</span>"],
+      ["Card can use channel " + (current && current.CHANNEL || ""), s.card_channel_ok ? "<span class=ok>yes</span>" : "<span class=warnc>no</span>"],
+      ["Sticks", rc.rc_age_ms !== undefined && +rc.rc_age_ms < 500 ? "<span class=ok>live</span> " + n(rc.last_ch) : "<span class=badc>no stick data</span>"],
+      ["Bridge", (s.procs["rc_bridge.py"] ? "<span class=ok>running</span>" : "<span class=badc>stopped</span>") + ", idle screen " + n(rc.idle_screen) + (rc.idle_sleep === "1" ? " (asleep)" : "")],
+      ["Last mode button", n(rc.mode_req, rc.mode_slot && rc.mode_slot !== "0" ? "slot " + rc.mode_slot : "—")],
+      ["Video link (last)", pkt ? `${pkt.all} pkts, FEC rec ${pkt.fec_rec}, lost ${pkt.lost}` + (antTxt ? "<br>" + antTxt : "") : "no data yet"],
+      ["Telemetry", rc.down_dgrams ? rc.down_dgrams + " packets in, " + n(rc.screen_tx, 0) + " frames to screen" : "none yet"],
+      ["Temperature", s.temp_c !== null ? s.temp_c.toFixed(1) + " °C" : "—"],
+      ["Uptime", s.uptime_s ? Math.round(s.uptime_s / 60) + " min" : "—"],
+    ];
+    $("status").innerHTML = rows.map(r => `<div>${r[0]}</div><div>${r[1]}</div>`).join("");
+    const k = s.keys || {};
+    $("keys").innerHTML = ["gs.key","drone.key"].map(f => `<div>${f}</div><div>${k[f] ? k[f].md5.slice(0,12) + "… (" + k[f].mtime + ")" : "<span class=warnc>missing</span>"}</div>`).join("");
+    const fw = s.camera_fw || {};
+    $("camFw").innerHTML = `<div>Staged firmware</div><div>${fw.staged ? `<span class=ok>${fw.name}</span> (${(fw.size / 1048576).toFixed(1)} MB, ${fw.mtime})` : "<span class=warnc>not staged</span>"}</div>`;
+    $("flashCam").disabled = !fw.staged || !s.card_camera_channel_ok;
+  } catch (e) { $("modeTag").textContent = "offline"; }
+}
+
+async function load() { try { show(await api("/api/settings")); } catch (e) { toast("Load failed: " + e.message); } }
+
+const SOLO_KEYS = ["VIDEO","VIDEO_BITRATE","VIDEO_GOP","VIDEO_FEC_K","VIDEO_FEC_N","INJECT_RATE","TXPOWER_MBM"];
+let soloEditing = false;   // don't overwrite fields the user is typing in
+function mark(v) { return v === true ? "<span class=ok>same</span>" : v === false ? "<span class=badc>different</span>" : "<span class=warnc>can't check (no drone.key on the controller)</span>"; }
+async function refreshSolo() {
+  let s;
+  try { s = await api("/api/solo"); } catch (e) { s = {reachable:false, why:e.message}; }
+  if (!s.reachable) {
+    $("solo").innerHTML = `<div>Solo</div><div class=warnc>${s.why}</div>`;
+    $("soloEdit").style.display = "none";
+  } else {
+    const c = s.conf || {}, m = s.match || {};
+    const rows = [
+      ["Solo", s.in_sync ? "<span class=ok>reachable, link settings match</span>" : "<span class=badc>reachable, link settings differ</span>"],
+      ["Mode", s.mode === "ng" ? "Solo-NG" : "Solo (stock)"],
+      ["Armed", s.armed ? "<span class=badc>yes</span>" : "no"],
+      ["CPU temperature", s.temp_c !== null && s.temp_c !== undefined ? s.temp_c.toFixed(1) + " °C" : "—"],
+      ["Channel", c.CHANNEL + " " + mark(m.CHANNEL)],
+      ["Bandwidth", c.BANDWIDTH + " " + mark(m.BANDWIDTH)],
+      ["link_id", c.LINK_ID + " " + mark(m.LINK_ID)],
+      ["drone.key", (s.key_md5 ? s.key_md5.slice(0,12) + "… " : "<span class=badc>missing</span> ") + mark(m.KEY)],
+    ];
+    $("solo").innerHTML = rows.map(r => `<div>${r[0]}</div><div>${r[1]}</div>`).join("");
+    $("soloEdit").style.display = "";
+    if (!soloEditing) SOLO_KEYS.forEach(k => {
+      const v = c[k] === undefined ? "" : String(c[k]);
+      $("S_" + k).value = k === "VIDEO_BITRATE" && v !== "" ? Math.round(+v / 1000) : v;
+    });
+  }
+  setTimeout(refreshSolo, 5000);
+}
+async function soloSync(withSettings) {
+  const body = {};
+  if (withSettings) {
+    body.settings = {};
+    SOLO_KEYS.forEach(k => { let v = $("S_" + k).value; if (k === "VIDEO_BITRATE") v = String(Math.round(+v) * 1000); body.settings[k] = v; });
+  }
+  try { const r = await api("/api/solo/sync", {method:"POST", body: JSON.stringify(body)}); toast(r.solo, 5000); soloEditing = false; }
+  catch (e) { toast(e.message, 7000); }
+}
+
+let lp = null;   // /api/link_profile
+function lpShow() {
+  if (!lp) return;
+  const i = +$("lpSlider").value, st = lp.steps[i - 1];
+  const cur = lp.current === null ? "custom (set by hand)" : lp.steps[lp.current - 1].name;
+  $("lpInfo").innerHTML = [
+    ["Step", `${i} of ${lp.steps.length}: <b>${st.name}</b>` + (lp.current === i ? " <span class=ok>(in use)</span>" : "")],
+    ["In use now", cur],
+    ["Solo radio rate", st.inject_mbps + " Mbps"],
+    ["Video bitrate", st.bitrate_kbps + " kbit/s"],
+    ["FEC", `${st.fec_start} at start, adapts within ${st.fec_levels.split(" ").join(", ")}`],
+    ["Solo send buffer", st.buffer_kb + " KB"],
+  ].map(r => `<div>${r[0]}</div><div>${r[1]}</div>`).join("");
+}
+async function lpLoad() {
+  try { lp = await api("/api/link_profile"); $("lpSlider").value = lp.current || 3; lpShow(); }
+  catch (e) { $("lpInfo").innerHTML = `<div>Slider</div><div class=warnc>${e.message}</div>`; }
+}
+async function lpApply() {
+  const i = +$("lpSlider").value;
+  try { const r = await api("/api/link_profile", {method:"POST", body: JSON.stringify({profile:i})});
+    toast(`${r.name}: ${r.solo}. Applies at the next A + B switch.`, 6000); lpLoad(); }
+  catch (e) { toast("Not applied: " + e.message, 7000); }
+}
+
+async function download(name) {
+  try { const b = await api("/api/keys/" + name); const a = document.createElement("a");
+    a.href = URL.createObjectURL(b); a.download = name; a.click(); } catch (e) { toast(e.message); }
+}
+
+async function loadMedia(kind, listId, emptyMsg) {
+  try {
+    const r = await api("/api/" + kind);
+    if (kind === "dvr") $("dvrInfo").innerHTML = `<div><b>Free space</b><span>${r.free_mb} MB</span></div><div><b>DVR</b><span><code>${r.dir}</code></span></div>`;
+    if (!r.files.length) { $(listId).innerHTML = emptyMsg; return; }
+    $(listId).innerHTML = r.files.map(f => {
+      const sz = f.size >= 1048576 ? (f.size / 1048576).toFixed(1) + " MB" : (f.size / 1024).toFixed(0) + " KB";
+      const dt = new Date(f.mtime * 1000).toLocaleString();
+      return `<div class="row" style="justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #2b303a">`
+        + `<span><b>${f.name}</b> (${sz}, ${dt})</span>`
+        + `<span style="display:flex;gap:6px">`
+        + `<a class="btn sec" style="padding:4px 10px;text-decoration:none" href="/api/${kind}/file/${encodeURIComponent(f.name)}" download="${f.name}">Download</a>`
+        + `<button class="warn" style="padding:4px 10px" onclick="delMedia('${kind}','${f.name}')">Delete</button>`
+        + `</span></div>`;
+    }).join("");
+  } catch (e) { $(listId).textContent = "Could not load: " + e.message; }
+}
+function loadDvr() {
+  loadMedia("dvr", "dvrList", "No recordings yet. Click the Camera/Record button in video mode to start/stop.");
+  loadMedia("tlog", "tlogList", "No telemetry logs yet. Saved automatically when a vehicle is connected.");
+}
+async function delMedia(kind, name) {
+  if (!confirm(name === "*" ? "Delete ALL " + kind + " files?" : "Delete " + name + "?")) return;
+  try { await api("/api/" + kind + "/delete", {method:"POST", body: JSON.stringify({name})}); toast("Deleted"); loadDvr(); }
+  catch (e) { toast(e.message, 6000); }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  fill(); load(); refresh(); setInterval(refresh, 2000); refreshSolo(); lpLoad();
+  $("lpSlider").addEventListener("input", lpShow);
+  $("btnLp").onclick = lpApply;
+  const vehSave = async (now) => {
+    const v = $("VEHICLE").value;
+    const ask = {camera: "Switch to OpenIPC 5 GHz (camera mode) now? This Wi-Fi network goes away; hold Preset 1 + Preset 2 on the controller to get back to settings.",
+                 solo_ng: "Switch the controller and the Solo to WFB-NG 2.4 GHz now? The Solo must be on and paired. This Wi-Fi network goes away.",
+                 solo: "Switch to Stock SoloLink now?"}[v];
+    if (now && ask && !confirm(ask)) return;
+    try {
+      if (current && $("CAMERA_CHANNEL").value !== current.CAMERA_CHANNEL)
+        await api("/api/settings", {method:"POST", body: JSON.stringify({CAMERA_CHANNEL: $("CAMERA_CHANNEL").value})});
+      const r = await api("/api/vehicle", {method:"POST", body: JSON.stringify({vehicle: v, now: now})});
+      toast("Saved" + (r.switch ? ": " + r.switch : ". Applies at the next power-on."), 7000); refresh(); }
+    catch (e) { toast(e.message, 7000); }
+  };
+  $("btnVehSave").onclick = () => vehSave(false);
+  $("btnVehNow").onclick = () => vehSave(true);
+  ["OSD_STYLE","OSD_UNITS","OSD_DIST_UNIT","OSD_SPEED_UNIT","OSD_TEMP_UNIT","OSD_BG","OSD_OPACITY","OSD_BG_OPACITY","OSD_TEXT_SIZE"]
+    .forEach(k => $(k).addEventListener("input", osdPreview));
+  window.addEventListener("resize", osdPreview);
+  SOLO_KEYS.forEach(k => $("S_" + k).addEventListener("input", () => soloEditing = true));
+  $("btnSoloSave").onclick = () => soloSync(true);
+  $("btnSoloSync").onclick = () => soloSync(false);
+  $("btnReload").onclick = () => { load(); loadDvr(); };
+  $("dvrRefresh").onclick = loadDvr;
+  $("dvrClear").onclick = () => delMedia("dvr", "*");
+  $("tlogClear").onclick = () => delMedia("tlog", "*");
+  loadDvr();
+  $("btnSave").onclick = async () => {
+    try { const r = await api("/api/settings", {method:"POST", body: JSON.stringify(collect())});
+      if (collect().SETTINGS_PIN !== undefined) { pin = collect().SETTINGS_PIN; sessionStorage.setItem("pin", pin); }
+      await api("/api/apply", {method:"POST"}); toast("Saved: " + r.saved.length + " settings. Sticks restart in a second; radio changes apply on 'Back to video'." + (r.solo ? " " + r.solo + "." : ""), 7000); load();
+    } catch (e) { toast("Not saved: " + e.message, 6000); }
+  };
+  $("btnVideo").onclick = async () => {
+    if (!confirm("Go back to Solo-NG video? This Wi-Fi network goes away; hold Preset 1 + Preset 2 on the controller to get back to settings.")) return;
+    try { await api("/api/mode", {method:"POST", body: JSON.stringify({mode:"video"})}); toast("Switching to video…", 8000); } catch (e) { toast(e.message); }
+  };
+  $("dlGs").onclick = () => download("gs.key");
+  $("dlDrone").onclick = () => download("drone.key");
+  $("upGs").onclick = () => $("upFile").click();
+  $("upFile").onchange = async () => {
+    const f = $("upFile").files[0]; if (!f) return;
+    try { await api("/api/keys/gs.key", {method:"POST", body: await f.arrayBuffer()}); toast("gs.key replaced"); refresh(); }
+    catch (e) { toast(e.message, 6000); } $("upFile").value = "";
+  };
+  $("upCamFw").onclick = () => $("camFwFile").click();
+  $("camFwFile").onchange = async () => {
+    const f = $("camFwFile").files[0]; if (!f) return;
+    toast("Uploading camera firmware…", 20000);
+    try { await api("/api/camera/fw", {method:"POST", body: await f.arrayBuffer()}); toast("Camera firmware staged"); refresh(); }
+    catch (e) { toast(e.message, 6000); } $("camFwFile").value = "";
+  };
+  $("flashCam").onclick = async () => {
+    if (!confirm("Switch to camera mode and flash the OpenIPC camera over the 5.8 GHz link? This Wi-Fi network will go away; watch the controller screen for progress.")) return;
+    try { const r = await api("/api/camera/flash", {method:"POST"}); toast(r.message || "Flashing started…", 10000); }
+    catch (e) { toast(e.message, 6000); }
+  };
+  $("genKeys").onclick = async () => {
+    if (!confirm("Make a new key pair? The air unit needs the new drone.key before video works again.")) return;
+    toast("Generating… (a few seconds)", 15000);
+    try { const r = await api("/api/keys/generate", {method:"POST"}); toast("New pair made. " + (r.solo ? r.solo + "." : "Download drone.key for the air unit."), 7000); refresh(); }
+    catch (e) { toast(e.message, 6000); }
+  };
+});
+</script>
+</body>
+</html>

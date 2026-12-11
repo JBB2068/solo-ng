@@ -1,0 +1,298 @@
+diff -ru a/src/hostprotocol.cpp b/src/hostprotocol.cpp
+--- a/src/hostprotocol.cpp	2026-12-08 10:35:06.734526299 -0600
++++ b/src/hostprotocol.cpp	2026-12-08 10:35:06.741010392 -0600
+@@ -444,6 +444,16 @@
+         case 2: // fail
+             Ui::instance.pendEvent(static_cast<Event::ID>(Event::SystemUpdateBegin + bytes[0]));
+             break;
++
++        case 3: // Solo-NG: show a text page, text follows (see UiUpdater::setHostText)
++            Ui::instance.updater.setHostText(&bytes[1], len - 1);
++            Ui::instance.pendEvent(Event::HostTextChanged);
++            break;
++
++        case 4: // Solo-NG: clear the text page
++            Ui::instance.updater.clearHostText();
++            Ui::instance.pendEvent(Event::HostTextChanged);
++            break;
+         }
+     }
+ }
+diff -ru a/src/ui.cpp b/src/ui.cpp
+--- a/src/ui.cpp	2026-12-08 10:35:06.754790479 -0600
++++ b/src/ui.cpp	2026-12-08 10:35:06.761010372 -0600
+@@ -294,6 +294,26 @@
+         pendingState = Updater;
+         break;
+ 
++    case Event::HostTextChanged:
++        /*
++         * Solo-NG host text page. Shown over the idle/pre-flight screens only:
++         * never while the vehicle is armed, and never over a real update,
++         * pairing or shutdown screen. Repaints of a page already up are done
++         * in UiUpdater::update().
++         */
++        if (updater.hostTextActive() && !FlightManager::instance.armed()) {
++            if (currentState == Updater && updater.showingHostText()) {
++                break;
++            }
++            const uint32_t okStates = BIT(Splash) | BIT(Lockout) | BIT(WaitForSolo) | BIT(Arming) |
++                                      BIT(Telem) | BIT(Gimbal) | BIT(FullscreenAlert);
++            if ((BIT(currentState) & okStates) && (BIT(pendingState) & (okStates | BIT(currentState)))) {
++                updater.init(id);
++                pendingState = Updater;
++            }
++        }
++        break;
++
+     case Event::GimbalInput:
+         if (canTransition(currentState, Gimbal)) {
+             pendingState = Gimbal;
+diff -ru a/src/ui_events.h b/src/ui_events.h
+--- a/src/ui_events.h	2026-12-08 10:35:06.772944260 -0600
++++ b/src/ui_events.h	2026-12-08 10:35:06.781010352 -0600
+@@ -34,6 +34,7 @@
+     SystemEnteredRunningState,
+     AlertRecovery,
+     GimbalConnChanged,
++    HostTextChanged,    // Solo-NG: host text page set or cleared (UiUpdater)
+     NonAlertEnd,
+ 
+     // alerts
+diff -ru a/src/ui_updater.cpp b/src/ui_updater.cpp
+--- a/src/ui_updater.cpp	2026-12-08 10:35:06.791971141 -0600
++++ b/src/ui_updater.cpp	2026-12-08 10:35:06.797010336 -0600
+@@ -1,14 +1,27 @@
+ #include "ui_updater.h"
+ #include "resources-gen.h"
+ #include "ui_color.h"
++#include "flightmanager.h"
++
++#include <string.h>
+ 
+ UiUpdater::UiUpdater() :
+-    updateEvent(Event::None)
++    updateEvent(Event::None),
++    hostText(),
++    shownText(),
++    hostTextStamp(0)
+ {
+ }
+ 
+ void UiUpdater::init(Event::ID e)
+ {
++    if (e == Event::HostTextChanged) {
++        // always repaint: the screen may have been drawn over since
++        updateEvent = e;
++        drawHostText(true);
++        return;
++    }
++
+     if (updateEvent == e) {
+         return;
+     }
+@@ -32,9 +45,152 @@
+         return true;
+     }
+ 
++    if (updateEvent == Event::HostTextChanged) {
++        if (!hostTextActive() || FlightManager::instance.armed() ||
++            SysTime::now() - hostTextStamp > SysTime::sTicks(TextTimeoutS)) {
++            // cleared by the host, the host stopped re-sending it, or armed
++            clearHostText();
++            updateEvent = Event::None;
++            return true;
++        }
++        if (strcmp(hostText, shownText) != 0) {
++            drawHostText(false);
++        }
++    }
++
+     return false;
+ }
+ 
++void UiUpdater::setHostText(const uint8_t *bytes, unsigned len)
++{
++    unsigned n = 0;
++    for (unsigned i = 0; i < len && n < MaxTextLen && bytes[i] != '\0'; i++) {
++        hostText[n++] = static_cast<char>(bytes[i]);
++    }
++    hostText[n] = '\0';
++    hostTextStamp = SysTime::now();
++}
++
++void UiUpdater::clearHostText()
++{
++    hostText[0] = '\0';
++    shownText[0] = '\0';
++}
++
++namespace {
++
++// split t at '\n' into at most max lines; returns the count
++unsigned splitLines(const char *t, const char *starts[], unsigned lens[], unsigned max)
++{
++    unsigned n = 0;
++    while (n < max) {
++        const char *e = strchr(t, '\n');
++        starts[n] = t;
++        lens[n] = e ? unsigned(e - t) : strlen(t);
++        n++;
++        if (!e) {
++            break;
++        }
++        t = e + 1;
++    }
++    return n;
++}
++
++bool sameLine(const char *a, unsigned alen, const char *b, unsigned blen)
++{
++    return alen == blen && memcmp(a, b, alen) == 0;
++}
++
++// copy one line into buf (NUL-terminated), at most fitting maxWidth pixels
++void lineToBuf(char *buf, unsigned bufLen, const char *s, unsigned len,
++               const Gfx::FontAsset & f, unsigned maxWidth)
++{
++    if (len > bufLen - 1) {
++        len = bufLen - 1;
++    }
++    memcpy(buf, s, len);
++    buf[len] = '\0';
++    while (len > 0 && Gfx::stringWidth(buf, f) > maxWidth) {
++        buf[--len] = '\0';
++    }
++}
++
++} // namespace
++
++void UiUpdater::drawHostText(bool full)
++{
++    /*
++     * Title in the large light font, body lines in Helvetica 16,
++     * all centred, the block centred vertically. When only body lines
++     * changed (a countdown, say), only those lines are repainted.
++     */
++
++    const Gfx::FontAsset & tf = HelveticaNeueLTProLightLargeWhiteOnBlack;
++    const Gfx::FontAsset & bf = Helvetica16;
++    const unsigned TitleGap = 8;
++    const unsigned LineH = bf.height() + 4;
++    const unsigned Margin = 8;
++    const unsigned MaxLines = MaxBodyLines + 1;
++
++    const char *ns[MaxLines], *os[MaxLines];
++    unsigned nl[MaxLines], ol[MaxLines];
++    unsigned nn = splitLines(hostText, ns, nl, MaxLines);
++    unsigned on = splitLines(shownText, os, ol, MaxLines);
++
++    if (nn != on || !sameLine(ns[0], nl[0], os[0], ol[0])) {
++        full = true;
++    }
++
++    unsigned blockH = tf.height() + TitleGap + (nn - 1) * LineH;
++    unsigned y0 = blockH < Gfx::HEIGHT - 2 * Margin ? (Gfx::HEIGHT - blockH) / 2 : Margin;
++
++    char buf[64];
++    uint16_t black = UiColor::Black;
++
++    if (full) {
++        Gfx::clear(0x0);
++
++        // title: text before '|' green, the rest white
++        const char *bar = static_cast<const char*>(memchr(ns[0], '|', nl[0]));
++        unsigned l1 = bar ? unsigned(bar - ns[0]) : 0;
++        const char *s2 = bar ? bar + 1 : ns[0];
++        unsigned l2 = nl[0] - (bar ? l1 + 1 : 0);
++
++        char buf2[64];
++        lineToBuf(buf, sizeof buf, ns[0], l1, tf, Gfx::WIDTH - 2 * Margin);
++        lineToBuf(buf2, sizeof buf2, s2, l2, tf, Gfx::WIDTH - 2 * Margin - Gfx::stringWidth(buf, tf));
++        unsigned x = Gfx::WIDTH / 2 - (Gfx::stringWidth(buf, tf) + Gfx::stringWidth(buf2, tf)) / 2;
++        uint16_t green = UiColor::Green;
++        x = Gfx::write(x, y0, buf, tf, &green, &black);
++        Gfx::write(x, y0, buf2, tf);
++    }
++
++    for (unsigned i = 1; i < nn; i++) {
++        if (!full && sameLine(ns[i], nl[i], os[i], ol[i])) {
++            continue;
++        }
++
++        unsigned y = y0 + tf.height() + TitleGap + (i - 1) * LineH;
++        if (!full) {
++            Gfx::fillRect(Gfx::Rect(0, y, Gfx::WIDTH, LineH), 0x0);
++        }
++
++        const char *s = ns[i];
++        unsigned len = nl[i];
++        uint16_t fg = UiColor::White;
++        if (len > 0 && (s[0] == '{' || s[0] == '}' || s[0] == '~')) {
++            fg = s[0] == '{' ? UiColor::Green : s[0] == '}' ? UiColor::Orange : UiColor::Gray;
++            s++;
++            len--;
++        }
++
++        lineToBuf(buf, sizeof buf, s, len, bf, Gfx::WIDTH - 2 * Margin);
++        Gfx::writeCanvasCenterJustified(y, buf, bf, &fg, &black);
++    }
++
++    memcpy(shownText, hostText, sizeof shownText);
++}
++
+ bool UiUpdater::onButtonEvent(Button *b, Button::Event e)
+ {
+     /*
+diff -ru a/src/ui_updater.h b/src/ui_updater.h
+--- a/src/ui_updater.h	2026-12-08 10:35:06.808832924 -0600
++++ b/src/ui_updater.h	2026-12-08 10:35:06.817010316 -0600
+@@ -4,6 +4,7 @@
+ #include "ui_events.h"
+ #include "button.h"
+ #include "gfx.h"
++#include "stm32/systime.h"
+ 
+ class UiUpdater
+ {
+@@ -18,14 +19,40 @@
+ 
+     bool onButtonEvent(Button *b, Button::Event e);
+ 
++    /*
++     * Solo-NG: full-screen text page set by the host (updater msg 3 = show,
++     * 4 = clear, see HostProtocol::onUpdaterMsg). Text is a title line and
++     * up to MaxBodyLines body lines separated by '\n'. In the title, the
++     * part before a '|' is drawn green. A body line starting with '{' is
++     * green, '}' orange, '~' gray; otherwise white. Buttons still go to the
++     * host as usual. The page drops after TextTimeoutS unless re-sent.
++     */
++    void setHostText(const uint8_t *bytes, unsigned len);
++    void clearHostText();
++    bool hostTextActive() const {
++        return hostText[0] != '\0';
++    }
++    bool showingHostText() const {
++        return updateEvent == Event::HostTextChanged;
++    }
++
++    static const unsigned MaxTextLen = 255;
++    static const unsigned MaxBodyLines = 8;
++    static const unsigned TextTimeoutS = 20;
++
+ private:
+     Event::ID updateEvent;
+ 
++    char hostText[MaxTextLen + 1];  // as received
++    char shownText[MaxTextLen + 1]; // as on screen
++    SysTime::Ticks hostTextStamp;
++
+     void drawPrimaryMsg(unsigned y, const char *s1, const char *s2, const Gfx::FontAsset & f, uint16_t color);
+ 
+     void drawUpdateBegin();
+     void drawUpdateSuccess();
+     void drawUpdateFailed();
++    void drawHostText(bool full);
+ 
+     void promptToContinue();
+ };

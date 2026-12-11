@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solo-NG: digital video for the 3DR Solo controller</title>
+<meta name="description" content="Solo-NG turns a 3DR Solo controller into a WFB-NG digital video ground station. One-file Windows installer.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  :root { --green: #70D800; --ink: #f2f4ef; --mute: #a3a99c; --bg: #111310; --card: #1b1e19; --warn: #ffcf4a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 22px 64px; }
+  .logo { width: min(360px, 80%); height: auto; display: block; }
+  h1 { font-size: 1.6rem; line-height: 1.3; margin: 28px 0 8px; }
+  h2 { font-size: 1.15rem; margin: 36px 0 8px; }
+  p, li { color: var(--ink); }
+  .mute { color: var(--mute); font-size: .95rem; }
+  .btn { display: inline-block; margin: 22px 0 6px; padding: 14px 26px; background: var(--green); color: #0d1a00;
+         font-weight: 700; text-decoration: none; border-radius: 8px; font-size: 1.05rem; }
+  .btn:hover { filter: brightness(1.08); }
+  .card { background: var(--card); border-radius: 10px; padding: 18px 22px; margin: 18px 0; }
+  .warn { border-left: 4px solid var(--warn); }
+  ol, ul { padding-left: 1.3em; }
+  a { color: var(--green); }
+  code { background: #262a23; padding: 1px 6px; border-radius: 4px; font-size: .92em; }
+  footer { margin-top: 48px; color: var(--mute); font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+  <img class="logo" src="logo.svg" alt="SOLO-NG" width="360" height="50">
+  <h1>Digital video for the 3DR Solo controller</h1>
+  <p>Solo-NG adds a WFB-NG digital video ground station to the 3DR Solo controller. Video from the Solo or an OpenIPC
+     camera shows on the controller's HDMI port, and the sticks fly over the same link. The controller still works as a
+     normal Solo controller: hold <b>A + B</b> for 3 seconds to switch.</p>
+
+  <a class="btn" href="/download">Download Solo-NG Setup for Windows</a>
+  <div class="mute">Beta. One file, nothing else to install. Needs a PC with Wi-Fi.</div>
+
+  <div class="card warn">
+    <b>Before you start:</b> take the <b>props off</b>, charge the batteries at least half way, and switch on only
+    one controller.
+  </div>
+
+  <h2>How to install</h2>
+  <ol>
+    <li>Switch on the Solo and the controller.</li>
+    <li>Run <code>Solo-NG-Setup.exe</code> and click <b>Install</b>. The PC joins the controller's Wi-Fi by itself.</li>
+    <li>If either one runs older firmware, Setup installs Open Solo 4 first. This erases their settings and pairing.</li>
+    <li>When it says done, switch both off and on.</li>
+  </ol>
+  <p class="mute">Windows may say "Windows protected your PC" because the installer is not signed yet.
+     Click <b>More info</b>, then <b>Run anyway</b>.</p>
+
+  <h2>Before you fly</h2>
+  <ul>
+    <li>With the props off, check that every stick moves the right way.</li>
+    <li>If the flight controller got new firmware, calibrate level and compass.</li>
+  </ul>
+
+  <h2>Hardware</h2>
+  <ul>
+    <li>3DR Solo controller. The stock Wi-Fi card does 2.4 GHz; a Compex WLE200NX card adds 5.8 GHz.</li>
+    <li>3DR Solo, or an OpenIPC camera with WFB-NG (5.8 GHz, needs the WLE200NX).</li>
+    <li>An HDMI screen or goggles on the controller.</li>
+  </ul>
+
+  <footer>
+    Solo-NG is free software under the GPL-3.0. <a href="/source">Source code on GitHub</a>.
+    Built on <a href="https://github.com/svpcom/wfb-ng">WFB-NG</a>, <a href="https://openipc.org/">OpenIPC</a> and Open Solo.
+    Not affiliated with 3DR.
+  </footer>
+</main>
+</body>
+</html>

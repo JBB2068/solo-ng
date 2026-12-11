@@ -1,0 +1,24 @@
+# Use from the repo root:  ssh -F scripts/host/ssh_config artoo
+# Artoo runs OpenSSH 6.2: no ed25519, only SHA-1 ssh-rsa signatures.
+# Note: UserKnownHostsFile splits on spaces, so it is a relative path (run from repo root).
+Host artoo
+    HostName 10.1.1.1
+    User root
+    IdentityFile ~/.ssh/artoo_rsa
+    IdentitiesOnly yes
+    PubkeyAcceptedKeyTypes +ssh-rsa
+    UserKnownHostsFile scripts/host/known_hosts_artoo
+    StrictHostKeyChecking yes
+    ConnectTimeout 8
+
+# The Solo drone, reached through a stock controller's SoloLink (10.1.1.10).
+Host solo
+    HostName 10.1.1.10
+    User root
+    IdentityFile ~/.ssh/artoo_rsa
+    IdentitiesOnly yes
+    PubkeyAcceptedKeyTypes +ssh-rsa
+    HostKeyAlgorithms +ssh-rsa
+    UserKnownHostsFile scripts/host/known_hosts_solo
+    StrictHostKeyChecking yes
+    ConnectTimeout 8

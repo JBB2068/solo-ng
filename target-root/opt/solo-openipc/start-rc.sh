@@ -1,0 +1,155 @@
+#!/bin/sh
+# /opt/solo-openipc/start-rc.sh
+# Phase 4: Artoo sticks -> MAVLink RC_CHANNELS_OVERRIDE uplink, and downlink
+# telemetry -> the controller screen. See bin/rc_bridge.py.
+#
+#   start-rc.sh                  bridge + wfb_tx (uplink) + wfb_rx (telemetry).
+#                                Needs $WLAN_IF already in monitor mode
+#                                (start-video.sh does that).
+#   start-rc.sh --no-radio       bridge only (bench test: overrides go to
+#                                127.0.0.1:$MAV_UPLINK_PORT, nothing is sent over the air)
+#   start-rc.sh --radio-only     only (re)start the radio wfb_tx/wfb_rx; leave the
+#                                running bridge alone (settings-mode.sh)
+#   start-rc.sh --restart-stm32  also restart the stock stm32 daemon if it already
+#                                latched a real Solo IP (see below)
+#
+# How the stick data is obtained without touching /dev/ttymxc1: the stock stm32
+# daemon sends 26-byte RC frames to the IP in /var/run/solo.ip, UDP 5005. It
+# polls that file once a second until it exists, then keeps the IP until it
+# restarts. We write 127.0.0.1 there (tmpfs, runtime only) and add an iptables
+# OUTPUT DNAT rule 127.0.0.1:5005 -> 127.0.0.1:$RC_IN_PORT (runtime only), because
+# stm32 itself listens on *:5005. Nothing under /etc is edited.
+
+BASE=/opt/solo-openipc
+. $BASE/etc/openipc.conf
+. $BASE/lib.sh
+# Bench overrides (test-rc-radio.sh uses a temporary mon0 and test keys).
+WLAN_IF=${RC_WLAN_IF:-$WLAN_IF}
+KEY=${RC_KEY:-$KEY}
+
+RADIO=1
+RADIO_ONLY=0
+RESTART_STM32=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --no-radio) RADIO=0 ;;
+    --radio-only) RADIO_ONLY=1 ;;
+    --restart-stm32) RESTART_STM32=1 ;;
+    *) echo "unknown option $1"; exit 1 ;;
+    esac
+    shift
+done
+
+mkdir -p $LOG_DIR
+LOG=$LOG_DIR/start-rc.log
+exec >>$LOG 2>&1
+echo "=== start-rc $(date) radio=$RADIO radio_only=$RADIO_ONLY"
+
+if [ $RADIO_ONLY = 1 ]; then
+    $BASE/stop-rc.sh --radio-only
+else
+    $BASE/stop-rc.sh --keep-redirect
+fi
+
+start_radio() {
+    [ -r "$KEY" ] || { echo "missing key $KEY"; return 1; }
+    iw dev $WLAN_IF info | grep -q "type monitor" || {
+        echo "$WLAN_IF is not in monitor mode (run start-video.sh first)"; return 1; }
+    # -Q: kernel 3.10 has no PACKET_QDISC_BYPASS
+    $BASE/bin/wfb_tx -Q -K $KEY -i $LINK_ID -p $MAV_TX_RADIO_PORT -u $MAV_UPLINK_PORT \
+        -k $MAV_FEC_K -n $MAV_FEC_N -M $MAV_MCS -B $MAV_BW -G long -l 1000 \
+        $WLAN_IF >>$LOG_DIR/wfb_tx-mav.log 2>&1 &
+    echo $! > /var/run/solo-openipc-wfb_tx-mav.pid
+    echo "wfb_tx mav pid $!"
+    $BASE/bin/wfb_rx -K $KEY -i $LINK_ID -p $MAV_RX_RADIO_PORT \
+        -c 127.0.0.1 -u $MAV_DOWNLINK_PORT -l 1000 \
+        $WLAN_IF >>$LOG_DIR/wfb_rx-mav.log 2>&1 &
+    echo $! > /var/run/solo-openipc-wfb_rx-mav.pid
+    echo "wfb_rx mav pid $!"
+    # OpenIPC camera: its IP tunnel (camera 10.5.0.10), for SSH / web to the camera.
+    # Best effort: the sticks never depend on it.
+    if [ -e $CAMERA_FLAG ] && [ "${TUNNEL:-0}" = 1 ]; then
+        start_tunnel || echo "tunnel not started (video and sticks unaffected)"
+    fi
+}
+
+start_tunnel() {
+    # tun.ko is built for this kernel by build/build-tun.sh (stock kernel has no TUN).
+    if [ ! -e /sys/module/tun ]; then
+        [ -r $BASE/lib/tun.ko ] || { echo "no $BASE/lib/tun.ko"; return 1; }
+        insmod $BASE/lib/tun.ko || return 1
+        echo "tun.ko loaded"
+    fi
+    if [ ! -c /dev/net/tun ]; then
+        mkdir -p /dev/net
+        mknod /dev/net/tun c 10 200 || return 1
+    fi
+    [ -x $BASE/bin/wfb_tun ] || { echo "no $BASE/bin/wfb_tun"; return 1; }
+    $BASE/bin/wfb_tx -Q -K $KEY -i $LINK_ID -p $TUN_TX_RADIO_PORT -u $TUN_UDP_OUT \
+        -k $MAV_FEC_K -n $MAV_FEC_N -M $MAV_MCS -B $MAV_BW -G long -l 1000 \
+        $WLAN_IF >>$LOG_DIR/wfb_tx-tun.log 2>&1 &
+    echo $! > /var/run/solo-openipc-wfb_tx-tun.pid
+    $BASE/bin/wfb_rx -K $KEY -i $LINK_ID -p $TUN_RX_RADIO_PORT \
+        -c 127.0.0.1 -u $TUN_UDP_IN -l 1000 \
+        $WLAN_IF >>$LOG_DIR/wfb_rx-tun.log 2>&1 &
+    echo $! > /var/run/solo-openipc-wfb_rx-tun.pid
+    $BASE/bin/wfb_tun -a $TUN_ADDR -c 127.0.0.1 -u $TUN_UDP_OUT -l $TUN_UDP_IN \
+        >>$LOG_DIR/wfb_tun.log 2>&1 &
+    echo $! > /var/run/solo-openipc-wfb_tun.pid
+    echo "tunnel $TUN_ADDR pid $! (radio ports tx $TUN_TX_RADIO_PORT, rx $TUN_RX_RADIO_PORT)"
+}
+
+if [ $RADIO_ONLY = 1 ]; then
+    start_radio || exit 1
+    echo "radio started"
+    exit 0
+fi
+
+# 1. Redirect stm32's RC frames to the bridge.
+DNAT="-o lo -p udp -d 127.0.0.1 --dport 5005 -j DNAT --to-destination 127.0.0.1:$RC_IN_PORT"
+iptables -t nat -C OUTPUT $DNAT 2>/dev/null || iptables -t nat -I OUTPUT $DNAT || {
+    echo "iptables DNAT failed"; exit 1; }
+
+SOLO_IP_FILE=/var/run/solo.ip
+if [ -s $SOLO_IP_FILE ] && [ "$(cat $SOLO_IP_FILE)" != "127.0.0.1" ]; then
+    echo "stm32 already sends RC to $(cat $SOLO_IP_FILE)"
+    if [ $RESTART_STM32 = 1 ]; then
+        cp $SOLO_IP_FILE $SOLO_IP_FILE.solo-openipc.bak
+        echo 127.0.0.1 > $SOLO_IP_FILE
+        killall stm32 && echo "stm32 restarted (init respawns it)"
+    else
+        echo "re-run with --restart-stm32 to take over RC (or reboot)"; exit 1
+    fi
+else
+    echo 127.0.0.1 > $SOLO_IP_FILE
+fi
+
+# 2. Radio: uplink (GS -> drone) and telemetry downlink (drone -> GS).
+if [ $RADIO = 1 ]; then
+    start_radio || exit 1
+fi
+
+# 3. The bridge, restarted if it dies.
+touch /var/run/solo-openipc-rc.run
+(
+    while [ -e /var/run/solo-openipc-rc.run ]; do
+        python $BASE/bin/rc_bridge.py >>$LOG_DIR/rc_bridge.log 2>&1
+        [ -e /var/run/solo-openipc-rc.run ] && { echo "rc_bridge exited, restarting"; sleep 1; }
+    done
+) &
+echo $! > /var/run/solo-openipc-rc.pid
+echo "rc_bridge loop pid $!"
+
+# 4. HDMI settings menu (bin/menu.py, docs/hdmi-menu.md): Preset 1 long hold
+#    while disarmed. The bridge opens and closes it; hdmi_osd draws it. Restarted if it dies.
+if [ "${MENU:-1}" = 1 ] && [ -r $BASE/bin/menu.py ]; then
+    (
+        while [ -e /var/run/solo-openipc-rc.run ]; do
+            nice -n 5 python $BASE/bin/menu.py >>$LOG_DIR/menu.log 2>&1
+            [ -e /var/run/solo-openipc-rc.run ] && { echo "menu.py exited, restarting"; sleep 2; }
+        done
+    ) &
+    echo $! > /var/run/solo-openipc-menu.pid
+    echo "menu loop pid $!"
+fi
+echo "started"
