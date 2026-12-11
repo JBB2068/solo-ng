@@ -76,10 +76,50 @@
 
   <h2>Hardware</h2>
   <ul>
-    <li>3DR Solo controller. The stock Wi-Fi card does 2.4 GHz; a Compex WLE200NX card adds 5.8 GHz.</li>
+    <li>3DR Solo controller. The stock Wi-Fi card does 2.4 GHz; a Compex WLE200NX card adds 5.8 GHz (see below).</li>
     <li>3DR Solo, or an OpenIPC camera with WFB-NG (5.8 GHz, needs the WLE200NX).</li>
     <li>An HDMI screen or goggles on the controller.</li>
   </ul>
+
+  <h2>Stock Wi-Fi card or 5 GHz card</h2>
+  <p>Solo-NG works with whichever card is in the controller. Nothing has to be reinstalled after a swap: the
+     controller checks the card at every start and adjusts itself.</p>
+  <table>
+    <tr><th></th><th>Stock card (2.4 GHz)</th><th>Compex WLE200NX (2.4 + 5.8 GHz)</th></tr>
+    <tr><td>Normal Solo mode</td><td>Yes</td><td>Yes</td></tr>
+    <tr><td>Solo-NG with a 3DR Solo (WFB-NG 2.4 GHz)</td><td>Yes</td><td>Yes</td></tr>
+    <tr><td>OpenIPC cameras (WFB-NG 5.8 GHz)</td><td>No: the controller stays in Solo mode and shows "No 5GHz card"</td><td>Yes</td></tr>
+    <tr><td>Phone settings page, HDMI menu</td><td>Yes</td><td>Yes, and the page shows which card is fitted</td></tr>
+  </table>
+  <ul>
+    <li><b>At power-on</b> the controller can start as a normal Solo controller, go straight to Solo-NG with the Solo
+        (2.4 GHz), go straight to an OpenIPC camera (5.8 GHz), or ask you on its screen. Set this on the phone page
+        (<code>http://10.1.1.1/</code> on the controller's Wi-Fi) or the HDMI menu.</li>
+    <li><b>A + B for 3 seconds</b> switches between normal Solo mode and Solo-NG.</li>
+    <li><b>With the 5 GHz card</b>, the controller's own SoloLink Wi-Fi still works, with a slightly simpler Wi-Fi
+        setting that the controller applies by itself (that card lacks two features of the stock one).
+        The Wi-Fi name, password and pairing stay the same.</li>
+  </ul>
+
+  <h2>Fitting the 5 GHz card</h2>
+  <p>Only needed for OpenIPC cameras. You need a <b>Compex WLE200NX</b> mini PCIe card (Atheros AR9280) and a small
+     Phillips screwdriver.</p>
+  <ol>
+    <li>Install Solo-NG first (with the stock card), so the controller already knows how to handle the new card.</li>
+    <li>Switch the controller off and unplug the charger.</li>
+    <li>Remove the screws on the back and lift the back half off slowly. A few cables run between the two halves:
+        unplug them carefully and don't force anything. Take photos so you know where each goes back.</li>
+    <li>The Wi-Fi card is the small mini PCIe card on the main board, with two thin antenna leads clipped on top.
+        Pull the leads straight up off their sockets, remove the card's screw(s) and slide the card out.</li>
+    <li>Slide the WLE200NX in at an angle, press it flat, put the screw(s) back and press both antenna leads onto its
+        two sockets until they click.</li>
+    <li>Plug the cables back in, close the controller and switch it on. The first start after the swap takes a little
+        longer while it sets up the Wi-Fi.</li>
+    <li>Check: join the controller's Wi-Fi with a phone and open <code>http://10.1.1.1/</code>. It shows the card
+        that is fitted.</li>
+  </ol>
+  <p class="mute">The controller's built-in antennas are made for 2.4 GHz. They receive 5.8 GHz, but range on 5.8 GHz
+     may be shorter than with 5.8 GHz antennas. Keep the stock card: putting it back works the same way.</p>
 
   <h2>Compatible cameras</h2>
   <p>Solo-NG works with OpenIPC cameras running <b>WFB-NG</b> firmware. The controller needs the 5.8 GHz
