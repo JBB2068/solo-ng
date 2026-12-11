@@ -1,0 +1,125 @@
+# Builds and tries the Mac and Android setups. Publishes nothing: the results are artifacts of the run.
+# Both get their files from the published Windows setup, so all three install the same.
+name: installers
+# Start it by hand: Actions > installers > Run workflow.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  VERSION: 0.1.0
+  EXE: https://github.com/JBB2068/solo-ng/releases/download/v0.1.0-beta/Solo-NG-Setup.exe
+  EXE_SHA256: 33b2c9ecd0de1636af4f56e858112059d23c1f00c1c612b8d55bcf01f9e9804e
+  # Solo Web Utility 1.3.1, the one inside the exe
+  DEPLOY: https://raw.githubusercontent.com/JBB2068/SoloWebUtility/3c0e3e2d84ed0d4068a1aac82d336ca5504c247f/deploy_to_drone.py
+  DEPLOY_BLOB: c10eaa265ec50375d9c5b453d364d69e17d5d19a
+
+jobs:
+  files:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install pyinstaller==6.22.3 paramiko==5.0.0
+      - name: Take the files out of the Windows setup
+        run: |
+          curl -fsSL --retry 3 -o setup.exe "$EXE"
+          echo "$EXE_SHA256  setup.exe" | sha256sum -c
+          curl -fsSL --retry 3 -o deploy_to_drone.py "$DEPLOY"
+          test "$(git hash-object --no-filters deploy_to_drone.py)" = "$DEPLOY_BLOB"
+          python scripts/host/extract-payload.py setup.exe deploy_to_drone.py files
+          cd files && zip -q -r -X ../files.zip .
+      - name: Try the steps
+        run: |
+          python scripts/host/test-installer.py
+          SOLO_NG_FILES=files python scripts/host/fake-devices.py --run
+      - uses: actions/upload-artifact@v4
+        with: { name: files, path: files.zip, retention-days: 3, compression-level: 0 }
+
+  android:
+    needs: files
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.11.1" }
+      - uses: actions/download-artifact@v4
+        with: { name: files, path: android/files }
+      - run: gradle -p android --no-daemon assembleDebug assembleRelease lintRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-unsigned
+          path: android/app/build/outputs/apk/release/*.apk
+          compression-level: 0
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - run: pip install paramiko==5.0.0
+      - name: Whole setup in an emulator against the pretend devices
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          profile: pixel_6
+          disk-size: 4096M
+          script: bash scripts/host/test-android.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: android-test, path: android-test/ }
+
+  mac:
+    needs: files
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/download-artifact@v4
+        with: { name: files }
+      - name: Libraries for both kinds of Mac
+        run: |
+          pip install delocate pillow pyinstaller==6.22.3
+          pip download --no-deps --only-binary :all: -d one --platform macosx_11_0_arm64 cffi==2.1.1
+          pip download --no-deps --only-binary :all: -d one --platform macosx_10_15_x86_64 cffi==2.1.1
+          delocate-merge -w both one/cffi-*arm64.whl one/cffi-*x86_64.whl
+          pip download --no-deps --only-binary :all: -d both --platform macosx_10_12_universal2 \
+            cryptography==45.0.7 bcrypt==5.0.0 pynacl==1.6.2
+          pip install both/*.whl paramiko==5.0.0 invoke==3.0.3
+          lipo -archs "$(python -c 'import sys; print(sys.executable)')"
+      - name: Build
+        run: |
+          mkdir files && ditto -x -k files.zip files
+          python scripts/host/make-setup-mac.py files "$VERSION"
+      - name: Whole setup with the app against the pretend devices
+        run: bash scripts/host/test-mac.sh build/out/setup-mac/Solo-NG-Setup-Mac.zip mac-test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac-test, path: mac-test/ }
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: build/out/setup-mac/Solo-NG-Setup-Mac.zip, compression-level: 0 }
+
+  mac-intel:
+    needs: mac
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/download-artifact@v4
+        with: { name: mac }
+      - run: pip install paramiko==5.0.0
+      - run: bash scripts/host/test-mac.sh Solo-NG-Setup-Mac.zip mac-test

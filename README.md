@@ -8,11 +8,39 @@ for OpenIPC air units: 5.8 GHz video decoded on the controller's i.MX6 VPU and s
 and the Solo sticks sent back to the aircraft as MAVLink `RC_CHANNELS_OVERRIDE` over the same link.
 
 - Project plan and rules: [`CLAUDE.md`](CLAUDE.md)
-- Download the Windows installer: <https://solo-ng.open-solo.com/>
+- Download the installer for Windows, Mac or Android: <https://solo-ng.open-solo.com/>
 - How to contribute: [`CONTRIBUTING.md`](CONTRIBUTING.md)
 - Air unit, boot default, OSD, RC bridge, settings page: [`docs/`](docs/)
 
 On the controller everything lives under `/opt/solo-openipc/` (the install path keeps its original name).
+
+## Building the Mac and Android installers
+
+Both use the Windows installer's steps (`installer/engine.py`, `installer/link.py`) and take the files they install out of the
+released `Solo-NG-Setup.exe`, so all three install the same. More in [`docs/install-package.md`](docs/install-package.md).
+
+**On GitHub:** run the `installers` workflow (Actions > installers > Run workflow). It builds both, tries each one against a
+pretend controller and Solo, and leaves the results as artifacts of the run. It publishes nothing.
+
+**By hand:** [`.github/workflows/installers.yml`](.github/workflows/installers.yml) has the exact versions of everything.
+
+1. Files to install (Python 3.13). `deploy_to_drone.py` comes from Solo Web Utility, at the commit named in the workflow:
+
+       pip install pyinstaller==6.22.3 paramiko==5.0.0
+       python scripts/host/extract-payload.py Solo-NG-Setup.exe deploy_to_drone.py files
+
+2. Mac, on a Mac with python.org's universal Python 3.13 and the libraries of the workflow's "Libraries for both kinds of Mac" step:
+
+       python scripts/host/make-setup-mac.py files 0.1.0
+
+   The app is in `build/out/setup-mac/Solo-NG-Setup-Mac.zip`. It is not signed by Apple.
+
+3. Android, with Java 17, Gradle 8.11.1, Python 3.13 and the Android SDK. Zip the *contents* of `files` as `android/files/files.zip`, then:
+
+       gradle -p android assembleRelease
+
+   The APK in `android/app/build/outputs/apk/release/` is unsigned: sign it with your own key (`apksigner`). A phone
+   only updates the app from an APK signed with the same key, so uninstall the released app first.
 
 ## License
 

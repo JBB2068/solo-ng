@@ -39,3 +39,9 @@ build/hdmi_osd/hdmi_osd.arm
 config/local/
 # Host keys of controllers set up with install-controller.ps1
 scripts/host/known_hosts_SoloLink_*
+# Android setup: build output and the files it installs
+android/.gradle/
+android/build/
+android/app/build/
+android/files/
+android/local.properties

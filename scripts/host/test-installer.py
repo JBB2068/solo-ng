@@ -275,9 +275,8 @@ def part2():
     threading.Thread(target=serve, daemon=True).start()
 
     port = ls.getsockname()[1]
-    real = paramiko.SSHClient.connect
-    paramiko.SSHClient.connect = lambda self, host, **k: real(self, "127.0.0.1", port=port, **k)
-    link.HOST = {"controller": "127.0.0.1", "solo": "127.0.0.1"}
+    link.HOST.update(controller="127.0.0.1", solo="127.0.0.1")
+    link.PORT.update(controller=port, solo=port)
     link.netsh = lambda *a: (1, "")
 
     class Ui(World):
@@ -317,6 +316,15 @@ def part2():
       link.ssids("    Beschreibung : x\n    SSID                   : SoloLink_ABC123\n    BSSID : 8a:dc\n") == ["SoloLink_ABC123"]
       and link.ssids("SSID 1 : \n    Network type : Infra\nSSID 2 : SoloLink_A\n") == ["SoloLink_A"])
     ls.close()
+    said = {"-listallhardwareports": "Hardware Port: Ethernet\nDevice: en0\n\nHardware Port: Wi-Fi\nDevice: en1\n",
+            "-getairportnetwork": "Current Wi-Fi Network: Home", "-setairportnetwork": "Failed to join network"}
+    calls = []
+    link.networksetup = lambda *a: calls.append(a) or said[a[0]]
+    mac = link.MacWifi(ui)
+    t("Mac: finds its Wi-Fi and the network to go back to", (mac.dev, mac.before) == ("en1", "Home"))
+    t("Mac: doesn't guess a name", mac.join(None) is False and len(calls) == 2)
+    t("Mac: saved password first, then the standard one", mac.join("SoloLink_A") is False
+      and [c[2:] for c in calls[2:]] == [("SoloLink_A",), ("SoloLink_A", "sololink")])
     return ok
 
 

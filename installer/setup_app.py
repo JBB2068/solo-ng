@@ -1,72 +1,31 @@
-# setup_app.py   the window of "Solo-NG Setup.exe" (built by scripts/host/make-setup-exe.py).
+# setup_app.py   the window of "Solo-NG Setup" for Windows (built by scripts/host/make-setup-exe.py)
+# and Mac (scripts/host/make-setup-mac.py).
 # One button; the work is done by engine.py in the background, questions show up in the window.
-#   --selftest FILE   check that everything is inside the exe, write the result to FILE, quit
+#   --selftest FILE          check that everything is inside, write the result to FILE, quit
+#   --selftest FILE C S      and run the whole setup against fake-devices.py on ports C and S of this computer
 import contextlib
-import hashlib
 import os
 import queue
-import re
+import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk
 
+import core
 import engine
-import link
 
-HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-PAY = os.path.join(HERE, "payload")
+MAC = sys.platform == "darwin"
+PAY = os.path.join(core.ROOT, "payload")
 GREEN, INK, GREY, RED, BG, NOTE = "#3f8a00", "#1c1f1a", "#6b7066", "#b3261e", "#ffffff", "#fff4d6"
-INTRO = ("This installs Solo-NG on your 3DR Solo controller, and on the Solo if you have one.\n\n"
-         "1.  Take the PROPS OFF.\n"
-         "2.  Switch on the Solo and the controller, batteries at least half full.\n"
-         "3.  Click Install. This PC connects to the controller's Wi-Fi by itself.\n\n"
-         "The PC is offline meanwhile. Only one controller may be switched on.")
-DONE = {
-    "solo": "Solo-NG is installed on the controller and the Solo.\n\n"
-            "Everything starts as a normal Solo. Hold A + B on the controller for 3 seconds to switch to "
-            "Solo-NG, and again to go back.\n\n"
-            "Before you fly: with the PROPS OFF, check that every stick moves the right way.",
-    "camera": "Solo-NG is installed on the controller.\n\n"
-              "It uses the radio key that OpenIPC cameras come with, which is public: make your own "
-              "once everything works.\n\n"
-              "Before you fly: with the PROPS OFF, check that every stick moves the right way.",
-}
-CALIBRATE = "\nThe flight controller has new firmware: calibrate level and compass first."
-CARD = ("\n\nThis controller has the original 2.4 GHz Wi-Fi card. An OpenIPC camera needs the 5 GHz card "
-        "(WLE200NX). Fit it and switch on: nothing has to be installed again.")
+# fonts: text, bold, symbols, fixed width; a Mac counts 72 points to the inch, not 96
+FONT, BOLD, SYMBOL, FIXED = (("Helvetica Neue", "Helvetica Neue Medium", "Helvetica Neue", "Menlo") if MAC else
+                             ("Segoe UI", "Segoe UI Semibold", "Segoe UI Symbol", "Consolas"))
 
 
-def payload():
-    f = {n: os.path.join(PAY, n) for n in ("controller.tar.gz", "solo.tar.gz", "cube-info.py",
-                                           "full_install.py", "update-opensolo.sh")}
-    fw = os.path.join(HERE, "firmware")
-    f["3dr-controller.tar.gz"] = os.path.join(fw, "3dr-controller.tar.gz")
-    f["md5"] = {}
-    for n in ("3dr-solo.tar.gz", "3dr-controller.tar.gz"):
-        with open(os.path.join(fw, n + ".md5")) as h:
-            f["md5"][n] = h.read().split()[0].lower()
-    return f
-
-
-def version():
-    with open(os.path.join(PAY, "VERSION")) as f:
-        return f.read().strip()
-
-
-def md5(path):
-    h = hashlib.md5()
-    with open(path, "rb") as f:
-        for part in iter(lambda: f.read(1 << 20), b""):
-            h.update(part)
-    return h.hexdigest()
-
-
-def utility():
-    """Solo Web Utility's own installer, used as it is."""
-    import deploy_to_drone
-    deploy_to_drone.EXE_DIR = deploy_to_drone.LOCAL_DIR     # never files that lie next to the exe
-    return deploy_to_drone
+def pt(n):
+    return int(round(n * 4 / 3.0)) if MAC else n
 
 
 class Ui(object):
@@ -103,74 +62,50 @@ class Ui(object):
         return self._wait("password", title, text)
 
 
-class Tell(object):
-    """stdout of Solo Web Utility's installer: its lines to the log, its percentages to the bar."""
-    def __init__(self, ui):
-        self.ui, self.buf, self.name = ui, "", ""
-
-    def write(self, s):
-        self.buf += s
-        parts = re.split(r"[\r\n]+", self.buf)
-        self.buf = parts.pop()
-        for p in parts + ([self.buf] if "%" in self.buf else []):
-            m = re.search(r"\]\s+(\d+)% \(", p)
-            if m:
-                self.ui.progress(int(m.group(1)) / 100.0, self.name)
-                continue
-            m = re.match(r"\s*\[\d+/\d+\] (\S+)", p)
-            if m:
-                self.name = "Copying " + m.group(1).split("/")[-1]
-            if p.strip() and p is not self.buf:
-                self.ui.log("  " + p.rstrip())
-        return len(s)
-
-    def flush(self): pass
-
-
 class Window(object):
     def __init__(self, root, start):
         self.root, self.start = root, start
         self.ui = Ui()
         self.running = self.no_close = False
-        self.box = None
-        root.title("Solo-NG Setup " + version())
+        self.box = self.result = None
+        root.title("Solo-NG Setup " + core.version())
         root.configure(bg=BG)
         root.protocol("WM_DELETE_WINDOW", self.close)
         with contextlib.suppress(tk.TclError):
             root.iconbitmap(os.path.join(PAY, "solo-ng.ico"))
-        k = root.winfo_fpixels("1i") / 96.0
+        k = 1.0 if MAC else root.winfo_fpixels("1i") / 96.0
         self.k = lambda n: int(n * k)
         wrap = self.k(560)
         st = ttk.Style()
-        st.configure("Go.TButton", font=("Segoe UI Semibold", 12), padding=(self.k(18), self.k(7)))
-        st.configure("TButton", font=("Segoe UI", 10), padding=(self.k(10), self.k(4)))
+        st.configure("Go.TButton", font=(BOLD, pt(12)), padding=(self.k(18), self.k(7)))
+        st.configure("TButton", font=(FONT, pt(10)), padding=(self.k(10), self.k(4)))
 
         main = tk.Frame(root, bg=BG, padx=self.k(28), pady=self.k(20))
         main.pack(fill="both", expand=True)
-        tk.Label(main, text="Solo-NG Setup", font=("Segoe UI Semibold", 20), bg=BG, fg=INK).pack(anchor="w")
+        tk.Label(main, text="Solo-NG Setup", font=(BOLD, pt(20)), bg=BG, fg=INK).pack(anchor="w")
         self.steps = tk.Frame(main, bg=BG)
         self.marks = []
         for i, s in enumerate(engine.STEPS):
-            m = tk.Label(self.steps, text="○", font=("Segoe UI Symbol", 11), bg=BG, fg=GREY, width=2)
-            t = tk.Label(self.steps, text=s, font=("Segoe UI", 11), bg=BG, fg=GREY)
+            m = tk.Label(self.steps, text="○", font=(SYMBOL, pt(11)), bg=BG, fg=GREY, width=2)
+            t = tk.Label(self.steps, text=s, font=(FONT, pt(11)), bg=BG, fg=GREY)
             m.grid(row=i, column=0, sticky="w")
             t.grid(row=i, column=1, sticky="w")
             self.marks.append((m, t))
-        self.text = tk.Label(main, text=INTRO, font=("Segoe UI", 11), bg=BG, fg=INK, justify="left",
+        self.text = tk.Label(main, text=core.INTRO % engine.WORDS, font=(FONT, pt(11)), bg=BG, fg=INK, justify="left",
                              wraplength=wrap, anchor="w")
         self.text.pack(fill="x", pady=(self.k(14), self.k(8)))
-        self.note = tk.Label(main, font=("Segoe UI Semibold", 11), bg=NOTE, fg=INK, justify="left",
+        self.note = tk.Label(main, font=(BOLD, pt(11)), bg=NOTE, fg=INK, justify="left",
                              wraplength=wrap - self.k(24), anchor="w", padx=self.k(12), pady=self.k(10))
         self.panel = tk.Frame(main, bg=BG)
         self.bar = ttk.Progressbar(main, maximum=100)
-        self.what = tk.Label(main, font=("Segoe UI", 9), bg=BG, fg=GREY, anchor="w")
+        self.what = tk.Label(main, font=(FONT, pt(9)), bg=BG, fg=GREY, anchor="w")
         self.bottom = tk.Frame(main, bg=BG)
         self.bottom.pack(side="bottom", fill="x", pady=(self.k(12), 0))
         self.go = ttk.Button(self.bottom, text="Install", style="Go.TButton", command=self.run)
         self.go.pack(side="right")
         self.more = ttk.Button(self.bottom, text="Details", command=self.details)
         self.copy = ttk.Button(self.bottom, text="Copy details", command=self.copy_log)
-        self.logbox = tk.Text(main, height=12, font=("Consolas", 9), bg="#f5f6f3", fg=INK, relief="flat",
+        self.logbox = tk.Text(main, height=12, font=(FIXED, pt(9)), bg="#f5f6f3", fg=INK, relief="flat",
                               state="disabled", wrap="none", width=10)
         root.minsize(self.k(620), self.k(440))
         root.resizable(True, True)
@@ -194,19 +129,7 @@ class Window(object):
     def work(self):
         awake(True)
         try:
-            self.ui.q.put(("done",) + self.start(self.ui))
-        except engine.Stop as e:
-            self.ui.log("STOP: %s" % e)
-            self.ui.q.put(("failed", str(e)))
-        except engine.LinkError as e:
-            self.ui.log("connection: %s" % e)
-            self.ui.q.put(("failed", "The connection was lost. Move the PC closer, check that everything is on, "
-                                     "then click Try again: what is already done is kept."))
-        except Exception:
-            import traceback
-            self.ui.log(traceback.format_exc())
-            self.ui.q.put(("failed", "Something unexpected happened. Leave everything switched on and click "
-                                     "Try again. If it happens again, send us the details (Copy details)."))
+            self.ui.q.put(core.work(self.ui, self.start))
         finally:
             awake(False)
 
@@ -229,7 +152,7 @@ class Window(object):
 
     def copy_log(self):
         self.root.clipboard_clear()
-        self.root.clipboard_append("Solo-NG Setup %s\n" % version() + "\n".join(self.ui.lines))
+        self.root.clipboard_append("Solo-NG Setup %s\n" % core.version() + "\n".join(self.ui.lines))
 
     def answer(self, value):
         box, self.box = self.box, None
@@ -261,14 +184,14 @@ class Window(object):
         for i, (m, t) in enumerate(self.marks):
             sym, col = ("✓", GREEN) if i < n else ("●", INK) if i == n else ("○", GREY)
             m.configure(text=sym, fg=col)
-            t.configure(fg=INK if i <= n else GREY, font=("Segoe UI Semibold" if i == n else "Segoe UI", 11))
+            t.configure(fg=INK if i <= n else GREY, font=(BOLD if i == n else FONT, pt(11)))
 
     def question(self, title, text, box):
         self.answer(None)
         self.box = box
         self.bar.pack_forget()          # it is waiting for the owner, not working
-        tk.Label(self.panel, text=title, font=("Segoe UI Semibold", 13), bg=BG, fg=INK).pack(anchor="w")
-        tk.Label(self.panel, text=text, font=("Segoe UI", 11), bg=BG, fg=INK, justify="left",
+        tk.Label(self.panel, text=title, font=(BOLD, pt(13)), bg=BG, fg=INK).pack(anchor="w")
+        tk.Label(self.panel, text=text, font=(FONT, pt(11)), bg=BG, fg=INK, justify="left",
                  wraplength=self.k(560)).pack(anchor="w", pady=self.k(6))
         self.panel.pack(fill="x", after=self.text, pady=self.k(6))
         row = tk.Frame(self.panel, bg=BG)
@@ -324,7 +247,7 @@ class Window(object):
             elif kind == "password":
                 title, text, box = a
                 row = self.question(title, text, box)
-                e = ttk.Entry(row, show="•", width=28, font=("Segoe UI", 11))
+                e = ttk.Entry(row, show="•", width=28, font=(FONT, pt(11)))
                 e.pack(side="left", padx=(0, self.k(8)))
                 e.focus_set()
                 e.bind("<Return>", lambda _: self.answer(e.get()))
@@ -332,11 +255,13 @@ class Window(object):
                 ttk.Button(row, text="Stop", command=lambda: self.answer(None)).pack(side="left")
             elif kind == "done":
                 self.ended()
+                self.result = m
                 self.set_text(a[0])
                 self.go.configure(text="Close", command=self.close)
                 self.go.pack(side="right")
             elif kind == "failed":
                 self.ended()
+                self.result = m
                 self.set_text(a[0], RED)
                 self.go.configure(text="Try again", command=self.run)
                 self.go.pack(side="right")
@@ -348,76 +273,65 @@ class Window(object):
         self.root.after(100, self.poll)
 
 
-def awake(on):
-    """Keep Windows from going to sleep in the middle."""
+def awake(on, held=[]):
+    """Keep the computer from going to sleep in the middle."""
     with contextlib.suppress(Exception):
+        if MAC:
+            if on and not held:
+                held.append(subprocess.Popen(["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())]))
+            elif not on and held:
+                held.pop().terminate()
+            return
         import ctypes
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)
 
 
-def real_setup(ui):
-    """Everything on the real devices; returns the closing text."""
-    util = utility()
-    ui.log("Solo-NG Setup %s, Solo Web Utility %s" % (version(), util.get_installer_version()))
+def pretend(ui, ports):
+    """The real setup, but with fake-devices.py on this computer instead of the Wi-Fi."""
+    import link
+    link.HOST.update(controller="127.0.0.1", solo="127.0.0.1")
+    link.PORT.update(controller=int(ports[0]), solo=int(ports[1]))
 
-    def deploy(password):
-        util.PASSWORD = password
-        with contextlib.redirect_stdout(Tell(ui)):
-            util.main()
-    con = link.SshLink(ui, util.PASSWORD)
-    s = engine.Setup(con, ui, payload(), deploy)
-    try:
-        flies = s.run()
-    finally:
-        con.close()
-    text = DONE[flies]
-    if ui.new_cube:
-        text += CALIBRATE
-    if flies == "camera" and not s.card5:
-        text += CARD
-    return (text,)
+    class Wifi(object):
+        def join(self, ssid=None, factory=False): return link.port_open("127.0.0.1", link.PORT["controller"])
+        def restore(self): pass
+    return core.real_setup(ui, Wifi())
 
 
-def selftest(out):
+def selftest(out, *ports):
     res, ok = [], True
     try:
-        import paramiko
-        util = utility()
-        res.append("version %s, utility %s, paramiko %s" % (version(), util.get_installer_version(), paramiko.__version__))
-        if not util.PASSWORD:
-            raise ValueError("no factory login")
-        p = payload()
-        for n in ("3dr-solo.tar.gz", "3dr-controller.tar.gz"):
-            if md5(os.path.join(HERE, "firmware", n)) != p["md5"][n]:
-                raise ValueError(n + " is damaged")
-        missing = [x for x, _ in util.build_app_file_list("/x") if not os.path.isfile(os.path.join(HERE, x))]
-        missing += [k for k, v in p.items() if k != "md5" and not os.path.isfile(v)]
-        missing += [n for n in util.TREE_DIRS if not os.path.isdir(os.path.join(HERE, n))]
-        fw = os.listdir(os.path.join(HERE, "firmware"))
-        missing += [c for c in ("CubeSolo", "CubeGreen") if not any(c in n and n.endswith(".apj") for n in fw)]
-        if missing:
-            raise ValueError("missing: " + ", ".join(missing))
+        res.append(core.check())
         root = tk.Tk()
-        Window(root, lambda ui: ("",))
+        w = Window(root, lambda ui: pretend(ui, ports))
         root.update()
+        if ports:
+            w.run()
+            while not w.result:
+                root.update()
+                time.sleep(0.02)
+            res += w.ui.lines
+            if w.result != ("done", core.DONE["solo"]):
+                raise ValueError("%s: %s" % w.result)
+            res.append("whole setup done")
         root.destroy()
         res.append("OK")
     except Exception as e:
         ok = False
         res.append("FAILED %s: %s" % (type(e).__name__, e))
-    with open(out, "w") as f:
+    with open(out, "w", encoding="utf-8") as f:
         f.write("\n".join(res) + "\n")
     return 0 if ok else 1
 
 
 def main():
-    if len(sys.argv) == 3 and sys.argv[1] == "--selftest":
-        sys.exit(selftest(sys.argv[2]))
+    if len(sys.argv) in (3, 5) and sys.argv[1] == "--selftest":
+        sys.exit(selftest(*sys.argv[2:]))
     with contextlib.suppress(Exception):
         import ctypes
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     root = tk.Tk()
-    Window(root, real_setup)
+    Window(root, core.real_setup)
     root.mainloop()
 
 

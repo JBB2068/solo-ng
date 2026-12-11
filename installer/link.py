@@ -1,18 +1,21 @@
-# link.py   the setup's connection to the controller and the Solo: Windows Wi-Fi (netsh) and
-# SSH (paramiko). Both devices come with the same published factory login; the setup tries
+# link.py   the setup's connection to the controller and the Solo: Wi-Fi (netsh on Windows,
+# networksetup on a Mac, the phone brings its own) and SSH (paramiko). Both devices come with the same published factory login; the setup tries
 # that first, like Solo Web Utility's installer does, and asks only if it was changed.
 # Nothing is stored: no password, no key, no host key (all SoloLinks use the same addresses).
 import os
 import re
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from xml.sax.saxutils import escape
 
+import engine
 from engine import LinkError, Stop
 
 HOST = {"controller": "10.1.1.1", "solo": "10.1.1.10"}
+PORT = {"controller": 22, "solo": 22}        # only the tests change these
 FACTORY_WIFI = "sololink"        # printed in 3DR's manual; every SoloLink has it until it is changed
 PROFILE = """<?xml version="1.0"?>
 <WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1">
@@ -78,7 +81,7 @@ class Wifi(object):
         netsh("connect", "name=" + ssid, "ssid=" + ssid)
         for _ in range(12):
             time.sleep(2)
-            if port_open(HOST["controller"]):
+            if port_open(HOST["controller"], PORT["controller"]):
                 return True
         if new:              # not the factory password: let Windows ask for it when the owner connects
             netsh("delete", "profile", "name=" + ssid)
@@ -87,6 +90,57 @@ class Wifi(object):
     def restore(self):
         if self.before:
             netsh("connect", "name=" + self.before)
+
+
+def networksetup(*args):
+    try:
+        r = subprocess.run(("/usr/sbin/networksetup",) + args, capture_output=True, timeout=45)
+        return (r.stdout + r.stderr).decode("utf-8", "replace").strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return "Error: %s" % e
+
+
+class MacWifi(object):
+    """macOS doesn't tell programs which Wi-Fi names are in reach, so the owner joins the first time.
+    After a restart the name is known and the Mac is told to go back to it."""
+    def __init__(self, ui):
+        self.ui = ui
+        m = re.search(r"Hardware Port: (?:Wi-Fi|AirPort)\s*\nDevice: (\w+)", networksetup("-listallhardwareports"))
+        self.dev = m.group(1) if m else None
+        # Newer macOS versions keep this name to themselves too; then the Mac picks by itself at the end.
+        m = re.match(r"Current Wi-Fi Network: (.+)", networksetup("-getairportnetwork", self.dev) if self.dev else "")
+        self.before = m.group(1) if m and not m.group(1).startswith("SoloLink") else None
+
+    def join(self, ssid=None, factory=False):
+        if not self.dev or not ssid or not re.match(r"^[A-Za-z0-9_ -]{1,32}$", ssid):
+            return False
+        # It says nothing when it worked. Without a password it takes the one in the keychain.
+        said = networksetup("-setairportnetwork", self.dev, ssid, *([FACTORY_WIFI] if factory else []))
+        if said and not factory:
+            said = networksetup("-setairportnetwork", self.dev, ssid, FACTORY_WIFI)
+        if said:
+            self.ui.log("Wi-Fi: " + said)
+            return False
+        for _ in range(12):
+            time.sleep(2)
+            if port_open(HOST["controller"], PORT["controller"]):
+                return True
+        return False
+
+    def restore(self):
+        if self.before:
+            networksetup("-setairportnetwork", self.dev, self.before)
+
+
+if sys.platform == "darwin":
+    engine.WORDS.update(
+        pc="Mac",
+        start="Connect this Mac to the controller's Wi-Fi: the Wi-Fi symbol at the top right, SoloLink_... "
+              "(password sololink unless you changed it).\n"
+              "4.  Click Install. If macOS asks about devices on your local network, click Allow.",
+        join="connect this Mac to its Wi-Fi: the Wi-Fi symbol at the top right, SoloLink_... (password sololink "
+             "unless you changed it). If macOS asks about devices on your local network, click Allow.",
+        rejoin="connect this Mac to %s with the Wi-Fi symbol at the top right (password sololink).")
 
 
 def port_open(ip, port=22, timeout=2.0):
@@ -98,14 +152,14 @@ def port_open(ip, port=22, timeout=2.0):
 
 
 class SshLink(object):
-    def __init__(self, ui, factory_login):
+    def __init__(self, ui, factory_login, wifi=None):
         self.ui, self.factory = ui, factory_login
-        self.wifi = Wifi(ui)
+        self.wifi = wifi or (MacWifi if sys.platform == "darwin" else Wifi)(ui)
         self.known = {}          # device -> the password that worked
         self.clients = {}
 
     def up(self, dev):
-        return port_open(HOST[dev])
+        return port_open(HOST[dev], PORT[dev])
 
     def join(self, ssid, factory=False):
         self.clients.clear()
@@ -130,7 +184,7 @@ class SshLink(object):
                     c = paramiko.SSHClient()
                     c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
                     try:
-                        c.connect(HOST[dev], username="root", password=p, timeout=12, banner_timeout=20,
+                        c.connect(HOST[dev], port=PORT[dev], username="root", password=p, timeout=12, banner_timeout=20,
                                   auth_timeout=20, look_for_keys=False, allow_agent=False)
                         c.get_transport().set_keepalive(15)
                         self.clients[dev], self.known[dev] = c, p

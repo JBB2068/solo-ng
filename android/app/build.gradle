@@ -1,0 +1,47 @@
+// The phone setup: the same steps as on Windows and Mac (../../installer, run by Chaquopy's Python)
+// behind a small screen. files.zip (extract-payload.py's folder, zipped) has to be in ../files/
+// first; .github/workflows/installers.yml shows how.
+plugins {
+    id "com.android.application"
+    id "com.chaquo.python"
+}
+
+android {
+    namespace "com.opensolo.solongsetup"
+    compileSdk 35
+    defaultConfig {
+        applicationId "com.opensolo.solongsetup"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "0.1.0"
+        ndk { abiFilters "arm64-v8a", "x86_64" }
+    }
+    buildFeatures { buildConfig true }
+    sourceSets { main { assets.srcDirs += "../files" } }
+    androidResources { noCompress += "zip" }        // packed already
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version "3.13"
+        pip {
+            install "paramiko==5.0.0"
+            install "invoke==3.0.3"
+            install "cryptography==42.0.8"
+            install "bcrypt==3.2.2"
+            install "pynacl==1.5.0"
+            install "cffi==1.17.1"
+        }
+    }
+    sourceSets {
+        main {
+            srcDir "../../installer"
+            exclude "full_install.py", "setup_app.py"
+        }
+    }
+}

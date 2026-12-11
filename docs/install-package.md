@@ -29,6 +29,23 @@ and checks that they come back. With Open Solo 4 already on both there is not a 
 - **Not signed:** Windows SmartScreen warns about an unknown publisher (More info, Run anyway).
 - **Not tested yet:** a real update of an older Solo or controller. Try that on spare units before publishing.
 
+## Mac and Android
+
+The same steps (`engine.py`, `link.py`) with another window; `installer/core.py` holds what all three share. The files inside are
+taken byte for byte out of the published Windows exe (`scripts/host/extract-payload.py`).
+
+| | Mac | Android |
+|---|---|---|
+| File | `Solo-NG-Setup-Mac.zip` (202 MB, Apple chip and Intel) | `Solo-NG-Setup.apk` (213 MB, Android 7 or newer) |
+| Window | `setup_app.py`, built by `scripts/host/make-setup-mac.py` | `android/` (Java screen, Python inside through Chaquopy) |
+| Wi-Fi | macOS hides Wi-Fi names: the owner joins `SoloLink_...` the first time | the phone shows its own "Connect to device" box |
+| Signing | not signed or notarized by Apple | signed by the maintainer; the key is not in this repo |
+
+- **Build and test:** `.github/workflows/installers.yml`, or by hand as in the README. The workflow runs each finished app against
+  `scripts/host/fake-devices.py`, a pretend controller and Solo behind real SSH servers. It publishes nothing.
+- **Covered by the tests:** both devices already on Open Solo 4, on an Apple chip Mac, an Intel Mac and an Android 14 emulator.
+- **Not tested:** joining the real Wi-Fi, an Open Solo update, real devices, a real phone.
+
 ## For developers: one command
 
 **One command does it all** (PC, repo root; `SoloLink_XXXXXX` is the controller's Wi-Fi name):

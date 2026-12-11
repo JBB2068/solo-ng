@@ -1,5 +1,5 @@
 # engine.py   what "Solo-NG Setup.exe" does, step by step. No window and no network code here:
-# the window is app.py, the connection link.py, and test-installer.py replaces both.
+# the window is setup_app.py or the phone app, the connection link.py, and test-installer.py replaces both.
 #
 #   1. connect to the controller (joins its Wi-Fi)
 #   2. look for a Solo; if none answers, ask once: Solo or camera
@@ -21,6 +21,14 @@ TMP = "/log/solo-ng-install"
 FLASH_LOG = "/log/solo-ng-full-install.log"
 PAIR = ("Pair the two: hold the Pair button under the Solo for 5 seconds, "
         "then A + B on the controller for 3 seconds.")
+
+# What the texts call things; the Mac and the phone change this (link.py, android_main.py).
+WORDS = {
+    "pc": "PC", "click": "click",
+    "start": "Click Install. This PC connects to the controller's Wi-Fi by itself.",
+    "join": "connect this PC to its Wi-Fi: click the Wi-Fi icon in the taskbar and choose SoloLink_...",
+    "rejoin": "connect this PC to %s in the Windows Wi-Fi list (standard password).",
+}
 
 
 class Stop(Exception):
@@ -77,7 +85,7 @@ class Setup(object):
             except LinkError as e:
                 self.ui.log("copy to the %s: %s" % (dev, e))
             self.sleep(5)
-        raise Stop("Copying to the %s failed. Move the PC closer and run this again." % dev)
+        raise Stop("Copying to the %s failed. Move the %s closer and run this again." % (dev, WORDS["pc"]))
 
     def wait_for(self, test, minutes, every=10):
         end = self.clock() + minutes * 60
@@ -114,8 +122,7 @@ class Setup(object):
     def connect(self):
         ui = self.ui
         if not self.link.up("controller") and not self.link.join(None):
-            ui.say("Switch the controller on and connect this PC to its Wi-Fi: click the Wi-Fi icon in the "
-                   "taskbar and choose SoloLink_...  This goes on by itself once you are connected.")
+            ui.say("Switch the controller on and " + WORDS["join"] + "  This goes on by itself once you are connected.")
             if not self.wait_for(lambda: self.link.up("controller") or self.link.join(None), 15, 5):
                 raise Stop("No controller found. Nothing was changed.")
         ui.say("Connected. Reading the controller...")
@@ -299,7 +306,7 @@ class Setup(object):
             return self.is_new("controller")
         if not self.wait_for(controller, 12, 12):
             ui.say("Still waiting for the controller. Look at its screen, and leave it on. If it shows its normal "
-                   "screen, connect this PC to %s in the Windows Wi-Fi list (standard password)." % (self.ssid or "its Wi-Fi"))
+                   "screen, " + WORDS["rejoin"] % (self.ssid or "its Wi-Fi"))
             if not self.wait_for(controller, 25, 12):
                 raise Stop("The controller did not come back with Open Solo 4. Leave it on, look at its screen, then run this again.")
 
