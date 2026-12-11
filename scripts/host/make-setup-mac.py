@@ -2,7 +2,8 @@
 # make-setup-mac.py   (a Mac with Python 3, PyInstaller, paramiko and Pillow; run from the repo root)
 # Builds build/out/mac/Solo-NG-Setup-Mac.dmg: "Solo-NG Setup.app" with everything inside, the same
 # window and steps as the Windows Solo-NG-Setup.exe. Its contents come from Solo-NG-payload.zip,
-# which make-setup-exe.py --bundle writes on the PC that builds the exe (packages, Open Solo images,
+# which make-setup-exe.py --bundle writes on the PC that builds the exe, or exe-to-payload.py takes
+# out of a released Solo-NG-Setup.exe (packages, Open Solo images,
 # Solo Web Utility), so both setups install exactly the same thing.
 #
 #   python3 scripts/host/make-setup-mac.py Solo-NG-payload.zip [--universal2] [--sign "Developer ID Application: ..."]

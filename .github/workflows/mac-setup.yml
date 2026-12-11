@@ -1,10 +1,9 @@
 # Builds the Mac setup (Solo-NG-Setup-Mac.dmg) on a GitHub macOS runner.
 #
-# Real build: on the PC that builds Solo-NG-Setup.exe, run
-#   python scripts\host\make-setup-exe.py --bundle
-# and upload build\out\setup\Solo-NG-payload.zip to the release. Then run this workflow
-# (Actions > Mac setup > Run workflow) with that release's tag: it builds the .dmg from the
-# same contents as the exe and, with "publish", attaches it to the release.
+# Real build: run this workflow (Actions > Mac setup > Run workflow) with a release's tag. It
+# takes everything from that release's Solo-NG-Setup.exe (scripts/host/exe-to-payload.py), or from
+# Solo-NG-payload.zip if the release has one (make-setup-exe.py --bundle), so the Mac setup installs
+# exactly what the Windows one does. With "publish" the .dmg is attached to the release.
 #
 # Signing and notarization happen when these repository secrets are set (Settings > Secrets
 # and variables > Actions); without them the .dmg is unsigned:
@@ -38,23 +37,47 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 60
-    env:
-      PY: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3
     steps:
       - uses: actions/checkout@v4
 
-      - name: Python 3.12 (python.org, Intel + Apple silicon)
+      - name: Payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
         run: |
-          curl -sSfLo py.pkg https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg
+          set -e
+          if [ -z "$TAG" ]; then
+            git clone --depth 1 https://github.com/JBB2068/SoloWebUtility swu
+            python3 scripts/host/make-setup-mac.py --demo swu Solo-NG-payload.zip
+            echo "PYVER=3.14" >> $GITHUB_ENV
+          elif gh release download "$TAG" -p Solo-NG-payload.zip -D . 2>/dev/null; then
+            echo "PYVER=3.14" >> $GITHUB_ENV
+          else
+            # the Windows setup of the same release: same packages, images and Solo Web Utility
+            gh release download "$TAG" -p Solo-NG-Setup.exe -D exe
+            python3 -I scripts/host/exe-to-payload.py exe/Solo-NG-Setup.exe Solo-NG-payload.zip
+            echo "PYVER=$(unzip -p Solo-NG-payload.zip PYVER)" >> $GITHUB_ENV
+          fi
+
+      - name: Python (python.org, Intel + Apple silicon)
+        run: |
+          set -e
+          # the newest python.org release of that version that has a macOS installer
+          for v in $(curl -sSf https://www.python.org/ftp/python/ | grep -o "\"$PYVER\.[0-9]*/\"" | tr -d '"/' | sort -t. -k3 -n -r); do
+            curl -sSfLo py.pkg https://www.python.org/ftp/python/$v/python-$v-macos11.pkg && break
+          done
           sudo installer -pkg py.pkg -target /
+          PY=/Library/Frameworks/Python.framework/Versions/$PYVER/bin/python3
+          $PY --version
           $PY -m venv venv
           venv/bin/pip install -q pyinstaller pillow delocate
 
       - name: paramiko for both kinds of Mac
         run: |
           set -e
-          U="--only-binary=:all: --python-version 3.12 --implementation cp --abi cp312 --abi abi3 --abi none"
-          mkdir wh fat
+          V=$(echo $PYVER | tr -d .)
+          U="--only-binary=:all: --python-version $PYVER --implementation cp --abi cp$V --abi abi3 --abi none"
+          mkdir -p wh fat
           # cffi has no universal2 wheel: fuse its two halves
           venv/bin/pip download -q --no-deps $U --platform macosx_11_0_arm64 -d arm cffi
           venv/bin/pip download -q --no-deps $U --platform macosx_10_13_x86_64 --platform macosx_10_9_x86_64 -d x86 cffi
@@ -63,19 +86,6 @@ jobs:
           venv/bin/pip download -q --no-deps $U --platform macosx_10_9_universal2 --platform macosx_10_10_universal2 --platform macosx_10_12_universal2 --platform macosx_11_0_universal2 -d wh paramiko bcrypt cryptography pynacl invoke pycparser
           venv/bin/pip install -q --no-index --find-links wh --find-links fat paramiko
           venv/bin/python -c "import paramiko; print('paramiko', paramiko.__version__)"
-
-      - name: Payload
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-        run: |
-          set -e
-          if [ -n "$TAG" ]; then
-            gh release download "$TAG" -p Solo-NG-payload.zip -D .
-          else
-            git clone --depth 1 https://github.com/JBB2068/SoloWebUtility swu
-            venv/bin/python scripts/host/make-setup-mac.py --demo swu Solo-NG-payload.zip
-          fi
 
       - name: Signing certificate
         env:
