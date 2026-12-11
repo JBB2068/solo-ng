@@ -25,6 +25,9 @@
   ol, ul { padding-left: 1.3em; }
   a { color: var(--green); }
   code { background: #262a23; padding: 1px 6px; border-radius: 4px; font-size: .92em; }
+  table { width: 100%; border-collapse: collapse; margin: 10px 0 6px; font-size: .95rem; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #2c3029; vertical-align: top; }
+  th { color: var(--mute); font-weight: 600; }
   footer { margin-top: 48px; color: var(--mute); font-size: .9rem; }
 </style>
 </head>
@@ -40,6 +43,12 @@
   <a class="btn btn2" href="/android">Android app</a>
   <div class="mute">Beta. One file, nothing else to install. Needs a PC or an Android phone (8.0 or newer) with Wi-Fi.
      The Android app needs Open Solo 4.0.0 already on the controller and the Solo.</div>
+
+  <div class="card warn">
+    <b>Not yet tested on real hardware.</b> This beta has passed simulated installs and a dry run, but no full install
+    and no Open Solo firmware update has been run with it on a real Solo yet. Use a spare controller and Solo, and keep
+    a way to restore them (Open Solo clean install).
+  </div>
 
   <div class="card warn">
     <b>Before you start:</b> take the <b>props off</b>, charge the batteries at least half way, and switch on only
@@ -71,6 +80,22 @@
     <li>3DR Solo, or an OpenIPC camera with WFB-NG (5.8 GHz, needs the WLE200NX).</li>
     <li>An HDMI screen or goggles on the controller.</li>
   </ul>
+
+  <h2>Compatible cameras</h2>
+  <p>Solo-NG works with OpenIPC cameras running <b>WFB-NG</b> firmware. The controller needs the 5.8 GHz
+     Compex WLE200NX Wi-Fi card for these.</p>
+  <table>
+    <tr><th>Camera</th><th>Inside</th><th>Status</th></tr>
+    <tr><td>Eachine Sphere Link</td><td>SigmaStar SSC30KQ</td><td>Flashed and set up; flight test next</td></tr>
+    <tr><td>RunCam WiFiLink 2</td><td>SigmaStar SSC338Q, RTL8812EU</td><td>Should work, untested</td></tr>
+    <tr><td>RunCam WiFiLink (v1)</td><td>SigmaStar SSC338Q, RTL8812AU</td><td>Should work, untested</td></tr>
+    <tr><td>OpenIPC Thinker / Mario AIO</td><td>SigmaStar SSC338Q</td><td>Should work, untested</td></tr>
+    <tr><td>EMAX Wyvern Link Alpha / Alpha V2</td><td>OpenIPC</td><td>Should work, untested</td></tr>
+  </table>
+  <p class="mute">The camera has to send <b>H.264</b> (the controller can't decode H.265), at most 1080p30 or 720p60,
+     with LDPC off, on the same channel, link ID and key as the controller. Not compatible: RubyFPV, APFPV and other
+     non-WFB-NG firmware, DJI, Walksnail and HDZero. Tried another camera? Tell us on
+     <a href="https://github.com/JBB2068/solo-ng/issues">GitHub</a>.</p>
 
   <footer>
     Solo-NG is free software under the GPL-3.0. <a href="/source">Source code on GitHub</a>.
