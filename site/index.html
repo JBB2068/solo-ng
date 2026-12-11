@@ -19,6 +19,7 @@
   .btn { display: inline-block; margin: 22px 0 6px; padding: 14px 26px; background: var(--green); color: #0d1a00;
          font-weight: 700; text-decoration: none; border-radius: 8px; font-size: 1.05rem; }
   .btn:hover { filter: brightness(1.08); }
+  .btn2 { background: transparent; color: var(--green); border: 2px solid var(--green); padding: 12px 24px; margin-left: 8px; }
   .card { background: var(--card); border-radius: 10px; padding: 18px 22px; margin: 18px 0; }
   .warn { border-left: 4px solid var(--warn); }
   ol, ul { padding-left: 1.3em; }
@@ -36,7 +37,9 @@
      normal Solo controller: hold <b>A + B</b> for 3 seconds to switch.</p>
 
   <a class="btn" href="/download">Download Solo-NG Setup for Windows</a>
-  <div class="mute">Beta. One file, nothing else to install. Needs a PC with Wi-Fi.</div>
+  <a class="btn btn2" href="/android">Android app</a>
+  <div class="mute">Beta. One file, nothing else to install. Needs a PC or an Android phone (8.0 or newer) with Wi-Fi.
+     The Android app needs Open Solo 4.0.0 already on the controller and the Solo.</div>
 
   <div class="card warn">
     <b>Before you start:</b> take the <b>props off</b>, charge the batteries at least half way, and switch on only
@@ -50,6 +53,9 @@
     <li>If either one runs older firmware, Setup installs Open Solo 4 first. This erases their settings and pairing.</li>
     <li>When it says done, switch both off and on.</li>
   </ol>
+  <p><b>On an Android phone:</b> open <code>Solo-NG-Setup.apk</code>, allow installing from your browser when asked,
+     then open <b>Solo-NG Setup</b> and tap <b>Start</b>. Pick the controller's <code>SoloLink_...</code> Wi-Fi when
+     the phone asks. The app does not update Open Solo: use the Windows Setup for that.</p>
   <p class="mute">Windows may say "Windows protected your PC" because the installer is not signed yet.
      Click <b>More info</b>, then <b>Run anyway</b>.</p>
 
