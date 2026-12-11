@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Solo-NG: digital video for the 3DR Solo controller</title>
-<meta name="description" content="Solo-NG turns a 3DR Solo controller into a WFB-NG digital video ground station. One-file Windows installer.">
+<meta name="description" content="Solo-NG turns a 3DR Solo controller into a WFB-NG digital video ground station. One-file installer for Windows, Mac and Android.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <style>
   :root { --green: #70D800; --ink: #f2f4ef; --mute: #a3a99c; --bg: #111310; --card: #1b1e19; --warn: #ffcf4a; }
@@ -40,9 +40,10 @@
      normal Solo controller: hold <b>A + B</b> for 3 seconds to switch.</p>
 
   <a class="btn" href="/download">Download Solo-NG Setup for Windows</a>
-  <a class="btn btn2" href="/android">Android app</a>
-  <div class="mute">Beta. One file, nothing else to install. Needs a PC or an Android phone (8.0 or newer) with Wi-Fi.
-     The Android app needs Open Solo 4.0.0 already on the controller and the Solo.</div>
+  <a class="btn btn2" href="/mac">Mac</a>
+  <a class="btn btn2" href="/android">Android</a>
+  <div class="mute">Beta. One file of about 200 MB, nothing else to install. Needs Wi-Fi and Windows, a Mac (Apple chip or
+     Intel, tested on macOS 15) or an Android phone (7 or newer, tested on Android 14).</div>
 
   <div class="card warn">
     <b>Not yet tested on real hardware.</b> This beta has passed simulated installs and a dry run, but no full install
@@ -58,15 +59,20 @@
   <h2>How to install</h2>
   <ol>
     <li>Switch on the Solo and the controller.</li>
-    <li>Run <code>Solo-NG-Setup.exe</code> and click <b>Install</b>. The PC joins the controller's Wi-Fi by itself.</li>
+    <li>Open Solo-NG Setup (see below for Windows, Mac and Android) and press <b>Install</b>.</li>
     <li>If either one runs older firmware, Setup installs Open Solo 4 first. This erases their settings and pairing.</li>
     <li>When it says done, switch both off and on.</li>
   </ol>
-  <p><b>On an Android phone:</b> open <code>Solo-NG-Setup.apk</code>, allow installing from your browser when asked,
-     then open <b>Solo-NG Setup</b> and tap <b>Start</b>. Pick the controller's <code>SoloLink_...</code> Wi-Fi when
-     the phone asks. The app does not update Open Solo: use the Windows Setup for that.</p>
-  <p class="mute">Windows may say "Windows protected your PC" because the installer is not signed yet.
-     Click <b>More info</b>, then <b>Run anyway</b>.</p>
+  <p><b>Windows:</b> run <code>Solo-NG-Setup.exe</code>. The PC joins the controller's Wi-Fi by itself. Windows may say
+     "Windows protected your PC" because the installer is not signed yet: click <b>More info</b>, then
+     <b>Run anyway</b>.</p>
+  <p><b>Mac:</b> open <code>Solo-NG-Setup-Mac.zip</code>, then <b>Solo-NG Setup</b>. The Mac blocks it the first time
+     because Apple has not checked it yet: close that message, open <b>System Settings</b>, <b>Privacy &amp; Security</b>,
+     scroll down and click <b>Open Anyway</b>. When Setup asks, connect the Mac to the controller's
+     <code>SoloLink_...</code> Wi-Fi yourself.</p>
+  <p><b>Android:</b> open <code>Solo-NG-Setup.apk</code> and allow your browser to install unknown apps when the phone
+     asks. In the app, tap <b>Install</b>, choose the controller's <code>SoloLink_...</code> Wi-Fi and tap
+     <b>Connect</b>. Keep the phone close and charged until it says done.</p>
 
   <h2>Before you fly</h2>
   <ul>
