@@ -13,7 +13,8 @@
 #   APPLE_APP_PASSWORD  an app-specific password for it (account.apple.com > Sign-In and Security)
 #   APPLE_TEAM_ID       the 10-character team ID (developer.apple.com > Membership)
 #
-# A push to a mac-* branch builds with a pretend payload, only to try the build itself.
+# A push to a mac-* branch builds from the latest release without publishing (a pretend
+# payload if there is no release), to try the build itself.
 name: Mac setup
 
 on:
@@ -46,6 +47,8 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           set -e
+          # a push builds from the latest release, without publishing
+          [ -n "$TAG" ] || TAG=$(gh api repos/${{ github.repository }}/releases/latest --jq .tag_name 2>/dev/null || true)
           if [ -z "$TAG" ]; then
             git clone --depth 1 https://github.com/JBB2068/SoloWebUtility swu
             python3 scripts/host/make-setup-mac.py --demo swu Solo-NG-payload.zip
