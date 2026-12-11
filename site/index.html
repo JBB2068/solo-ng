@@ -101,21 +101,27 @@
   </ul>
 
   <h2>Fitting the 5 GHz card</h2>
-  <p>Only needed for OpenIPC cameras. You need a <b>Compex WLE200NX</b> mini PCIe card (Atheros AR9280) and a small
-     Phillips screwdriver.</p>
+  <p>Only needed for OpenIPC cameras. You need a <b>Compex WLE200NX</b> mini PCIe card (Atheros AR9280), a small
+     Phillips screwdriver, a small flat screwdriver and something to keep the screws in.</p>
   <p><a href="https://www.youtube.com/watch?v=Wq20PRFslWY">Watch this video</a> first: it shows how to open the
      controller and reach the Wi-Fi card.</p>
   <ol>
     <li>Install Solo-NG first (with the stock card), so the controller already knows how to handle the new card.</li>
-    <li>Switch the controller off and unplug the charger.</li>
-    <li>Remove the screws on the back and lift the back half off slowly. A few cables run between the two halves:
-        unplug them carefully and don't force anything. Take photos so you know where each goes back.</li>
-    <li>The Wi-Fi card is the small mini PCIe card on the main board, with two thin antenna leads clipped on top.
-        Pull the leads straight up off their sockets, remove the card's screw(s) and slide the card out.</li>
-    <li>Slide the WLE200NX in at an angle, press it flat, put the screw(s) back and press both antenna leads onto its
-        two sockets until they click.</li>
-    <li>Plug the cables back in, close the controller and switch it on. The first start after the swap takes a little
-        longer while it sets up the Wi-Fi.</li>
+    <li>Switch the controller off and unplug the charger. <b>Take the battery out:</b> open the battery tray, remove the
+        foam and gently unplug the battery. Don't go on with the battery connected.</li>
+    <li>Loosen the two screws of the phone holder (they stay in the holder) and rock it off. Unscrew both antennas.</li>
+    <li>Remove the five screws that hold the back. The two halves are also held by three snaps: put the flat
+        screwdriver gently into the gap at each one and twist until it pops.</li>
+    <li>Open the halves only a little. Two cables join them: unplug the power cable first, holding it close to the
+        connector, then rock the larger data connector loose from side to side. Now fold the back over without pulling
+        on the thin antenna leads.</li>
+    <li>The Wi-Fi card sits on a board inside the <b>back</b> half. Remove that board's four screws and lift it slowly:
+        it is lightly glued, and the antenna leads are still attached underneath.</li>
+    <li>Take photos, then take the two antenna leads off the stock card. They may be glued on: loosen the glue first and
+        don't pull on the wires. Swap the stock card for the WLE200NX and press both leads on until they are fully
+        seated. A loose lead means poor range or a lost connection.</li>
+    <li>Put everything back in the reverse order, battery last, and switch the controller on. The first start after the
+        swap takes a little longer while it sets up the Wi-Fi.</li>
     <li>Check: join the controller's Wi-Fi with a phone and open <code>http://10.1.1.1/</code>. It shows the card
         that is fitted.</li>
   </ol>
