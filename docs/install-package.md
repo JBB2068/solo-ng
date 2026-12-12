@@ -6,7 +6,7 @@ and the WLE200NX (those plus OpenIPC 5 GHz).
 
 ## For everyone: Solo-NG-Setup.exe
 
-One Windows file (192 MB, no installation, no internet needed while it runs). Open it, click **Install**, done. It joins the
+One Windows file (124 MB, no installation, no internet needed while it runs). Open it, click **Install**, done. It joins the
 controller's Wi-Fi, finds the Solo, puts Open Solo 4.0.0 on first if something older runs, installs both halves, restarts both
 and checks that they come back. With Open Solo 4 already on both there is not a single question. Otherwise it asks only:
 
@@ -36,7 +36,7 @@ taken byte for byte out of the published Windows exe (`scripts/host/extract-payl
 
 | | Mac | Android |
 |---|---|---|
-| File | `Solo-NG-Setup-Mac.zip` (202 MB, Apple chip and Intel) | `Solo-NG-Setup.apk` (213 MB, Android 7 or newer) |
+| File | `Solo-NG-Setup-Mac.zip` (134 MB, Apple chip and Intel) | `Solo-NG-Setup.apk` (128 MB, Android 7 or newer, ARM 64-bit) |
 | Window | `setup_app.py`, built by `scripts/host/make-setup-mac.py` | `android/` (Java screen, Python inside through Chaquopy) |
 | Wi-Fi | macOS hides Wi-Fi names: the owner joins `SoloLink_...` the first time | the phone shows its own "Connect to device" box |
 | Signing | not signed or notarized by Apple | signed by the maintainer; the key is not in this repo |

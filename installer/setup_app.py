@@ -3,6 +3,7 @@
 # One button; the work is done by engine.py in the background, questions show up in the window.
 #   --selftest FILE          check that everything is inside, write the result to FILE, quit
 #   --selftest FILE C S      and run the whole setup against fake-devices.py on ports C and S of this computer
+#   --selftest FILE C S old  the same with devices that need the Open Solo update (fake-devices.py --old)
 import contextlib
 import os
 import queue
@@ -304,6 +305,9 @@ def selftest(out, *ports):
         res.append(core.check())
         root = tk.Tk()
         w = Window(root, lambda ui: pretend(ui, ports))
+        old = ports[2:] == ("old",)
+        if old:                  # the only question there is
+            w.ui.ask = lambda title, text, buttons: "yes" if title == "Update to Open Solo 4?" else None
         root.update()
         if ports:
             w.run()
@@ -311,7 +315,7 @@ def selftest(out, *ports):
                 root.update()
                 time.sleep(0.02)
             res += w.ui.lines
-            if w.result != ("done", core.DONE["solo"]):
+            if w.result != ("done", core.DONE["solo"] + (core.CALIBRATE if old else "")):
                 raise ValueError("%s: %s" % w.result)
             res.append("whole setup done")
         root.destroy()
@@ -325,7 +329,7 @@ def selftest(out, *ports):
 
 
 def main():
-    if len(sys.argv) in (3, 5) and sys.argv[1] == "--selftest":
+    if len(sys.argv) in (3, 5, 6) and sys.argv[1] == "--selftest":
         sys.exit(selftest(*sys.argv[2:]))
     with contextlib.suppress(Exception):
         import ctypes

@@ -3,8 +3,10 @@
 # Installs the test version of the phone setup, taps Install, and lets it run the whole setup against
 # fake-devices.py on this computer (10.0.2.2 as seen from the emulator). Then checks that the
 # version for owners starts too. Photos and logs go to android-test/.
+# With "old" as the argument the pretend devices need the Open Solo update first.
 set -eu
-out=android-test apk=android/app/build/outputs/apk
+old=${1:-}
+out=android-test${old:+-$old} apk=${APK:-android/app/build/outputs/apk}
 app=com.opensolo.solongsetup
 mkdir -p $out
 shot() { adb exec-out screencap -p > "$out/$1.png"; }
@@ -26,17 +28,21 @@ tap() {         # text, seconds to wait for it
     echo "not on the screen: $1"; shot missing; adb logcat -d > $out/logcat.txt; return 1
 }
 
-python3 scripts/host/fake-devices.py 2201 2202 > $out/devices.log 2>&1 &
+python3 scripts/host/fake-devices.py ${old:+--old} 2201 2202 > $out/devices.log 2>&1 &
 devices=$!
 trap 'kill $devices' EXIT
+adb logcat -G 16M
 adb logcat -c
+adb shell settings put global hide_error_dialogs 1       # the emulator's own home screen sometimes hangs
+adb uninstall $app > /dev/null 2>&1 || true       # an earlier test's, signed with another key
 adb install -r $apk/debug/app-debug.apk
 adb shell am start -W -n $app/.MainActivity --es test_host 10.0.2.2
 for _ in $(seq 90); do on_screen Install > /dev/null && break; sleep 1; done
 shot 1-start
 tap Install 30
 sleep 4; shot 2-running
-wait_for "END " 300 || true
+[ -z "$old" ] || { tap Update 90; sleep 20; shot 2-updating; }
+wait_for "solo-ng *: END [df]" 600 || true
 sleep 2; shot 3-end
 adb logcat -d > $out/logcat.txt
 adb logcat -d -s solo-ng:I | tail -n 60
@@ -44,6 +50,8 @@ cat $out/devices.log
 grep -q "END done: Solo-NG is installed on the controller and the Solo" $out/logcat.txt
 grep -q "controller: package of 3537672 bytes" $out/devices.log
 grep -q "solo: package of 1547271 bytes" $out/devices.log
+[ -z "$old" ] || { grep -q "solo: Open Solo 4 images arrived complete, 4 Cube files" $out/devices.log
+    echo "Open Solo update in the emulator: PASS"; adb uninstall $app; exit 0; }
 echo "whole setup in the emulator: PASS"
 
 # The version for owners, signed with a throwaway key here: does it start, and ask for the Wi-Fi?

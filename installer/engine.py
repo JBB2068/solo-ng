@@ -214,7 +214,6 @@ class Setup(object):
         ui = self.ui
         self.need_room("solo", 350)
         self.need_room("controller", 120)
-        ui.say("Copying Open Solo 4 to the Solo (about 170 MB, several minutes)...")
         self.full_deploy(self.link.password("solo"))
         # Its installer only prints problems, so look at the result.
         for path, name in (("/log/firmware/3dr-solo.tar.gz", "3dr-solo.tar.gz"),

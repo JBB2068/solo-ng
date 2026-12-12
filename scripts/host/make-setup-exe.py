@@ -5,10 +5,12 @@
 #
 #   python scripts\host\make-package.py
 #   python scripts\host\make-setup-exe.py [folder of SoloWebUtility2]
+#   python scripts\host\make-setup-exe.py --files FOLDER     the files of an earlier setup (extract-payload.py)
 #
 # SoloWebUtility2 is only read. If its Solo image is older than its program, this stops: run its
 # own release\build_exe.bat first.
 import hashlib
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -41,7 +43,8 @@ def icon(path):
     im.save(path, sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
 
 
-def main():
+def collect():
+    """Everything that gets installed, as normal files in one folder."""
     util = Path(sys.argv[1] if len(sys.argv) > 1 else Path.home() / "Documents/SoloWebUtility2").resolve()
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(util))
@@ -83,6 +86,30 @@ def main():
         sys.exit("missing:\n  " + "\n  ".join(missing))
     if hashlib.md5((fw / "3dr-controller.tar.gz").read_bytes()).hexdigest() != CONTROLLER_MD5:
         sys.exit("the controller image is not the one update-opensolo.sh knows")
+
+    files = WORK / "files"
+    if files.exists():
+        shutil.rmtree(files)
+    for src, d in datas:
+        (files / d).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, files / d / Path(src).name)
+    shutil.copyfile(util / "deploy_to_drone.py", files / "deploy_to_drone.py")
+    return files
+
+
+def main():
+    sys.path.insert(0, "installer")
+    import pack
+    if sys.argv[1:2] == ["--files"]:
+        files = Path(sys.argv[2]).resolve()
+        WORK.mkdir(parents=True, exist_ok=True)
+    else:
+        files = collect()
+    pack.make(str(files))
+    # deploy_to_drone.py gets compiled in, and MD5SUMS is for the Mac and the phone
+    datas = [(str(f), str(f.parent.relative_to(files))) for f in sorted(files.rglob("*"))
+             if f.is_file() and f.name != "MD5SUMS" and f != files / "deploy_to_drone.py"]
+    util, pay = files, files / "payload"
 
     spec = WORK / (NAME + ".spec")
     spec.write_text("""# written by make-setup-exe.py

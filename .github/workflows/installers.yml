@@ -12,7 +12,7 @@ concurrency:
 env:
   VERSION: 0.1.0
   EXE: https://github.com/JBB2068/solo-ng/releases/download/v0.1.0-beta/Solo-NG-Setup.exe
-  EXE_SHA256: 33b2c9ecd0de1636af4f56e858112059d23c1f00c1c612b8d55bcf01f9e9804e
+  EXE_SHA256: 1eb87970272cff8189b2c56923eb70460830f7864b848bd3c320a0b846f816c2
   # Solo Web Utility 1.3.1, the one inside the exe
   DEPLOY: https://raw.githubusercontent.com/JBB2068/SoloWebUtility/3c0e3e2d84ed0d4068a1aac82d336ca5504c247f/deploy_to_drone.py
   DEPLOY_BLOB: c10eaa265ec50375d9c5b453d364d69e17d5d19a
@@ -33,11 +33,13 @@ jobs:
           curl -fsSL --retry 3 -o deploy_to_drone.py "$DEPLOY"
           test "$(git hash-object --no-filters deploy_to_drone.py)" = "$DEPLOY_BLOB"
           python scripts/host/extract-payload.py setup.exe deploy_to_drone.py files
+          python -c 'import sys; sys.path.insert(0, "installer"); import pack; pack.make("files")'
           cd files && zip -q -r -X ../files.zip .
       - name: Try the steps
         run: |
           python scripts/host/test-installer.py
           SOLO_NG_FILES=files python scripts/host/fake-devices.py --run
+          SOLO_NG_FILES=files python scripts/host/fake-devices.py --run --old
       - uses: actions/upload-artifact@v4
         with: { name: files, path: files.zip, retention-days: 3, compression-level: 0 }
 
@@ -55,12 +57,16 @@ jobs:
         with: { gradle-version: "8.11.1" }
       - uses: actions/download-artifact@v4
         with: { name: files, path: android/files }
-      - run: gradle -p android --no-daemon assembleDebug assembleRelease lintRelease
+      - run: gradle -p android --no-daemon assembleRelease lintRelease
       - uses: actions/upload-artifact@v4
         with:
           name: android-unsigned
           path: android/app/build/outputs/apk/release/*.apk
           compression-level: 0
+      - name: The same for the emulator's kind of processor
+        run: |
+          mv android/app/build phone-build
+          gradle -p android --no-daemon -Pabi=x86_64 assembleDebug assembleRelease
       - name: Allow the emulator to use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -74,13 +80,14 @@ jobs:
           target: default
           profile: pixel_6
           disk-size: 4096M
-          script: bash scripts/host/test-android.sh
+          script: bash scripts/host/test-android.sh && bash scripts/host/test-android.sh old
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: android-test, path: android-test/ }
+        with: { name: android-test, path: android-test*/ }
 
   mac:
     needs: files
+    if: ${{ !contains(github.event.head_commit.message, '[android only]') }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -104,10 +111,12 @@ jobs:
           mkdir files && ditto -x -k files.zip files
           python scripts/host/make-setup-mac.py files "$VERSION"
       - name: Whole setup with the app against the pretend devices
-        run: bash scripts/host/test-mac.sh build/out/setup-mac/Solo-NG-Setup-Mac.zip mac-test
+        run: |
+          bash scripts/host/test-mac.sh build/out/setup-mac/Solo-NG-Setup-Mac.zip mac-test
+          bash scripts/host/test-mac.sh build/out/setup-mac/Solo-NG-Setup-Mac.zip mac-test-old old
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: mac-test, path: mac-test/ }
+        with: { name: mac-test, path: mac-test*/ }
       - uses: actions/upload-artifact@v4
         with: { name: mac, path: build/out/setup-mac/Solo-NG-Setup-Mac.zip, compression-level: 0 }
 
@@ -123,3 +132,4 @@ jobs:
         with: { name: mac }
       - run: pip install paramiko==5.0.0
       - run: bash scripts/host/test-mac.sh Solo-NG-Setup-Mac.zip mac-test
+      - run: bash scripts/host/test-mac.sh Solo-NG-Setup-Mac.zip mac-test-old old

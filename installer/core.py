@@ -2,13 +2,16 @@
 # come with them, and the run on the real devices. The windows are setup_app.py (Windows, Mac)
 # and android_main.py with MainActivity.java (phone); the steps are in engine.py.
 import contextlib
-import hashlib
 import os
 import re
+import shutil
 import sys
+import tempfile
 
 import engine
 import link
+import pack
+from pack import md5
 
 ROOT = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))    # payload/, firmware/, ...
 if os.path.isdir(os.path.join(ROOT, "files")):           # Mac: all of them in one folder of the app
@@ -48,14 +51,6 @@ def payload():
 def version():
     with open(os.path.join(ROOT, "payload", "VERSION")) as f:
         return f.read().strip()
-
-
-def md5(path):
-    h = hashlib.md5()
-    with open(path, "rb") as f:
-        for part in iter(lambda: f.read(1 << 20), b""):
-            h.update(part)
-    return h.hexdigest()
 
 
 def utility():
@@ -102,15 +97,34 @@ def real_setup(ui, wifi=None):
     ui.log("Solo-NG Setup %s, Solo Web Utility %s" % (version(), util.get_installer_version()))
 
     def deploy(password):
-        util.PASSWORD = password
+        # pack.py: the Solo's image is put together first. If that fails, nothing has been sent yet.
+        ui.say("Preparing Open Solo 4...")
+        root = ROOT
+        if sys.platform == "darwin":         # an app may not change itself: work in a copy
+            root = os.path.join(tmp, "files")
+        try:
+            if root != ROOT and not os.path.isdir(root):
+                shutil.copytree(ROOT, root)
+            pack.restore(root)
+        except pack.Damaged as e:
+            raise engine.Stop("This program is damaged (%s). Download it again. The update was not started." % e)
+        except OSError as e:
+            raise engine.Stop("Open Solo 4 could not be prepared (%s). Is there 500 MB of free space on this %s? "
+                              "The update was not started." % (e, engine.WORDS["pc"]))
+        ui.log("the Solo's image is complete and right: " + md5(os.path.join(root, "firmware", pack.SOLO)))
+        util.LOCAL_DIR = util.EXE_DIR = root
+        util.PASSWORD, util.SOLO_IP, util.PORT = password, link.HOST["solo"], link.PORT["solo"]
+        ui.say("Copying Open Solo 4 to the Solo (about 170 MB, several minutes)...")
         with contextlib.redirect_stdout(Tell(ui)):
             util.main()
+    tmp = tempfile.mkdtemp(prefix="solo-ng-")
     con = link.SshLink(ui, util.PASSWORD, wifi)
     s = engine.Setup(con, ui, payload(), deploy)
     try:
         flies = s.run()
     finally:
         con.close()
+        shutil.rmtree(tmp, ignore_errors=True)
     text = DONE[flies]
     if ui.new_cube:
         text += CALIBRATE
@@ -144,9 +158,15 @@ def check():
     if not util.PASSWORD:
         raise ValueError("no factory login")
     p = payload()
-    for n in ("3dr-solo.tar.gz", "3dr-controller.tar.gz"):
-        if md5(os.path.join(ROOT, "firmware", n)) != p["md5"][n]:
-            raise ValueError(n + " is damaged")
+    tmp = tempfile.mkdtemp(prefix="solo-ng-")
+    try:
+        back = pack.restore(ROOT, tmp)       # raises if the Solo's image doesn't come out right
+        for n, d in ((pack.SOLO, back), (pack.CTRL, ROOT)):
+            f = os.path.join(d, "firmware", n)
+            if md5(f if os.path.isfile(f) else os.path.join(ROOT, "firmware", n)) != p["md5"][n]:
+                raise ValueError(n + " is damaged")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     app = [x for x, _ in util.build_app_file_list("/x")]
     missing = [x for x in app if not os.path.isfile(os.path.join(ROOT, x))]
     missing += [k for k, v in p.items() if k != "md5" and not os.path.isfile(v)]
