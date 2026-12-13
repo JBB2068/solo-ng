@@ -142,8 +142,10 @@ class World(object):
             return 0, "UPDATE STARTED\n"
         elif "MHz [161]" in cmd:
             return (0, "x") if self.card5 else (1, "")
-        elif "FEC_START" in cmd:
-            return 0, "CHANNEL=1      # x\nBANDWIDTH=HT20   # x\nLINK_ID=7669206\nFEC_START=8/14\n"
+        elif "uninstall-air.sh" in cmd and "echo old" in cmd:
+            return 0, "old\n"                 # an older Solo-NG part is on the Solo
+        elif "uninstall-air.sh" in cmd:
+            self.ran.append("tidy " + dev)
         elif "install.sh" in cmd:
             assert self.v[dev] == "4.0.0", "package on the old system"
             self.ran.append("package %s %s" % (dev, cmd.split("install.sh ")[1]))
@@ -182,7 +184,7 @@ def part1():
     d = tempfile.mkdtemp()
     files = {"md5": {"3dr-solo.tar.gz": hashlib.md5(b"solo image").hexdigest(),
                      "3dr-controller.tar.gz": hashlib.md5(b"ctrl image").hexdigest()}}
-    for n in ("controller.tar.gz", "solo.tar.gz", "cube-info.py", "full_install.py", "update-opensolo.sh", "3dr-controller.tar.gz"):
+    for n in ("controller.tar.gz", "cube-info.py", "full_install.py", "update-opensolo.sh", "3dr-controller.tar.gz"):
         files[n] = os.path.join(d, n)
         Path(files[n]).write_text(n)
     yes, black = ("Update to Open Solo 4?", "yes"), ("Which Cube is in the Solo?", "black")
@@ -190,33 +192,32 @@ def part1():
     asolo = ("What will this controller fly?", "solo")
     up = ("deploy", "full install", "update")
     r = [
-        check("both up to date: no questions", "solo", ["package controller --vehicle solo", "package solo --drone-key /log/solo-ng-install/drone.key "
-              "--set CHANNEL=1 --set BANDWIDTH=HT20 --set LINK_ID=7669206 --set VIDEO_FEC_K=8 --set VIDEO_FEC_N=14", "restart solo | restart controller"], up + ("?",), files),
+        check("both up to date: no questions", "solo", ["package controller --vehicle solo", "tidy solo", "restart solo | restart controller"], up + ("?",), files),
         check("both old, 3DR software: black Cube without asking", "solo", ["deploy | solo's key on the controller | full install solo", "Pair button",
-              "package controller", "package solo"], ["Which Cube"], files, ctrl="2.4.2", solo="2.4.2", pix="1.5.3", board="?", answers=[yes]),
+              "package controller", "tidy solo"], ["Which Cube"], files, ctrl="2.4.2", solo="2.4.2", pix="1.5.3", board="?", answers=[yes]),
         check("old Solo, ArduCopter that gives its board: green", "solo", ["full install green"], ["Which Cube"], files, solo="3.0.0", board="green", answers=[yes]),
         check("old Solo, 3.5.7: asks, black", "solo", ["Which Cube", "full install solo"], (), files, solo="3.0.0", pix="3.5.7", board="?", answers=[yes, black]),
         check("old Solo, 3.5.7: asks, green", "solo", ["Which Cube", "full install green"], (), files, solo="3.0.0", pix="3.5.7", board="?", answers=[yes, green]),
         check("Cube question stopped: nothing changed", "STOP Nothing", ["Which Cube"], up + ("package",), files, solo="3.0.0", pix="3.5.7", board="?"),
         check("update not confirmed: nothing changed", "STOP Nothing", (), ("deploy", "full install", "package"), files, solo="2.4.2"),
         check("armed: stops", "STOP The Solo is ARMED", (), up + ("package",), files, armed="1"),
-        check("controller alone, old, camera", "camera", ["update controller", "package controller --vehicle camera"], ["full install", "package solo"], files,
+        check("controller alone, old, camera", "camera", ["update controller", "package controller --vehicle camera"], ["full install", "tidy solo"], files,
               ctrl="2.4.2", solo=None, card5=True, answers=[yes, cam]),
         check("camera, stock card: restarts and comes back", "camera", ["restart controller"], ["restart solo"], files, solo=None, answers=[cam]),
-        check("old controller, new Solo: only the controller, pair again", "solo", ["update controller", "Pair button", "package solo"], ["full install"], files,
+        check("old controller, new Solo: only the controller, pair again", "solo", ["update controller", "Pair button", "tidy solo"], ["full install"], files,
               ctrl="2.4.2", pair_at="asked", answers=[yes]),
-        check("Solo switched on later", "solo", ["package solo"], (), files, solo=None, arrives=200, answers=[asolo]),
+        check("Solo switched on later", "solo", ["tidy solo"], (), files, solo=None, arrives=200, answers=[asolo]),
         check("Solo never comes", "STOP The Solo did not connect", (), ("package",), files, solo=None, answers=[asolo]),
         check("no controller", "STOP No controller", (), ("package",), files, joined=False),
         check("images not copied completely: old system stays", "STOP Copying Open Solo 4", ["deploy"], ["full install", "package"], files, solo="2.4.2", drop="deploy", answers=[yes]),
         check("Full Install refuses", "STOP The update did not start: no battery", (), ["package"], files, solo="2.4.2", flash_rc=1, answers=[yes]),
-        check("connection lost as it restarts: looks at the result", "solo", ["package solo"], (), files, solo="2.4.2", drop="end", answers=[yes]),
+        check("connection lost as it restarts: looks at the result", "solo", ["tidy solo"], (), files, solo="2.4.2", drop="end", answers=[yes]),
         check("Full Install refuses while the PC has no Wi-Fi", "STOP The update did not start: no battery", (), ["package"], files, solo="2.4.2", flash_rc=1, drop="wifi", answers=[yes]),
         check("controller doesn't come back", "STOP The controller did not come back", (), ["package"], files, solo="2.4.2", no_return=True, answers=[yes]),
         check("waits for the screen firmware", "solo", ["package controller"], (), files, stm="writing"),
-        check("waits for the Cube after the first start", "solo", ["package solo"], (), files, solo="2.4.2", pending=20, answers=[yes]),
+        check("waits for the Cube after the first start", "solo", ["tidy solo"], (), files, solo="2.4.2", pending=20, answers=[yes]),
         check("Cube gave up: says so", "STOP The flight controller (Cube)", (), ["package"], files, pending="gave_up"),
-        check("damaged copy: copied again", "solo", ["package solo"], (), files, bad_md5=2),
+        check("damaged copy: copied again", "solo", ["tidy solo"], (), files, bad_md5=2),
         check("copy always damaged: stops", "STOP Copying", (), ["package"], files, bad_md5=99),
     ]
     return all(r)

@@ -14,7 +14,7 @@ import re
 import time
 
 STEPS = ["Connect to the controller", "Look for the Solo", "Open Solo 4", "Install on the controller",
-         "Install on the Solo", "Restart and check"]
+         "Tidy up the Solo", "Restart and check"]
 WANT = "4.0.0"
 MARK = "/home/root/.solo-ng-setup"        # gone after a clean install: tells old from new
 TMP = "/log/solo-ng-install"
@@ -113,7 +113,7 @@ class Setup(object):
         self.install_controller(flies)
         ui.step(4)
         if flies == "solo":
-            self.install_solo()
+            self.tidy_solo()
         ui.step(5)
         self.finish(flies)
         ui.step(6)
@@ -382,22 +382,17 @@ class Setup(object):
         rc, out = self.sh("controller", "iw phy phy0 info | grep -F 'MHz [161]'")
         self.card5 = rc == 0
 
-    def install_solo(self):
-        self.ui.say("Installing Solo-NG on the Solo...")
-        rc, conf = self.sh("controller", "grep -E '^(CHANNEL|BANDWIDTH|LINK_ID|FEC_START)=' /opt/solo-openipc/etc/openipc.conf")
-        opts = ["--set %s=%s" % m for m in re.findall(r"(?m)^(CHANNEL|BANDWIDTH|LINK_ID)=\"?([A-Za-z0-9]+)", conf)]
-        m = re.search(r"(?m)^FEC_START=\"?(\d+)/(\d+)", conf)
-        if m:
-            opts += ["--set VIDEO_FEC_K=" + m.group(1), "--set VIDEO_FEC_N=" + m.group(2)]
-        if len(opts) != 5:
-            raise Stop("The controller's link settings can't be read. Run this again.")
-        key = self.link.get("controller", "/opt/solo-openipc/keys/drone.key")
-        if len(key) != 64:
-            raise Stop("The controller has no radio key for the Solo. Run this again.")
-        rc, out = self.unpack("solo", self.files["solo.tar.gz"], {"drone.key": key},
-                              "solo-ng-solo/install.sh --drone-key %s/drone.key %s" % (TMP, " ".join(opts)))
+    def tidy_solo(self):
+        """The Solo flies on stock SoloLink only (WFB-NG with the Solo was deleted on
+        2026-12-13): nothing is installed on it. An older Solo-NG version put a part
+        on the Solo (/opt/solo-openipc, started from /etc/rc.local); remove that."""
+        rc, out = self.sh("solo", "[ -f /opt/solo-openipc/uninstall-air.sh ] && echo old")
+        if rc != 0 or "old" not in out:
+            return
+        self.ui.say("Removing the old Solo-NG part from the Solo...")
+        rc, out = self.sh("solo", "sh /opt/solo-openipc/uninstall-air.sh --keep-logs")
         if rc:
-            raise Stop("The Solo's part was not installed: %s" % last(out))
+            raise Stop("The old Solo-NG part could not be removed from the Solo: %s" % last(out))
 
     def unpack(self, dev, package, extra, command):
         self.sh(dev, "rm -rf %s && mkdir -p %s && chmod 700 %s" % (TMP, TMP, TMP))

@@ -53,15 +53,12 @@ def collect():
     if bake_into_firmware.is_firmware_stale()[0]:
         sys.exit("Solo Web Utility's Solo image is older than its program: run its release\\build_exe.bat first")
     ctrl, v1 = newest("controller")
-    solo, v2 = newest("solo")
-    if v1 != v2:
-        sys.exit("the two packages are not from the same build: %s, %s" % (v1, v2))
 
     (WORK / "payload").mkdir(parents=True, exist_ok=True)
     pay = WORK / "payload"
     (pay / "VERSION").write_text(v1 + "\n")
     icon(pay / "solo-ng.ico")
-    for src, name in ((ctrl, "controller.tar.gz"), (solo, "solo.tar.gz"),
+    for src, name in ((ctrl, "controller.tar.gz"),
                       (Path("scripts/target/cube-info.py"), "cube-info.py"),
                       (Path("installer/full_install.py"), "full_install.py"),
                       (Path("package/controller/update-opensolo.sh"), "update-opensolo.sh")):

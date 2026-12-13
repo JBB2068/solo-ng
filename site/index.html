@@ -35,21 +35,22 @@
 <main>
   <img class="logo" src="logo.svg" alt="SOLO-NG" width="360" height="50">
   <h1>Digital video for the 3DR Solo controller</h1>
-  <p>Solo-NG adds a WFB-NG digital video ground station to the 3DR Solo controller. Video from the Solo or an OpenIPC
-     camera shows on the controller's HDMI port, and the sticks fly over the same link. The controller still works as a
-     normal Solo controller: hold <b>A + B</b> for 3 seconds to switch.</p>
+  <p>Solo-NG adds a WFB-NG digital video ground station to the 3DR Solo controller. Video from an OpenIPC camera
+     shows on the controller's HDMI port, and the sticks fly over the same 5.8 GHz link. With a 3DR Solo it is still a
+     normal Solo controller, now with an on-screen display and a settings menu on HDMI. At power-on it starts the way
+     you choose, or asks you.</p>
 
   <a class="btn" href="/download">Download Solo-NG Setup for Windows</a>
   <a class="btn btn2" href="/mac">Mac</a>
   <a class="btn btn2" href="/android">Android</a>
-  <div class="mute">Beta. One file of 125 to 135 MB, nothing else to install. Needs Wi-Fi and Windows, a Mac (Apple chip or
+  <div class="mute">Beta (0.1.1). One file of 120 to 135 MB, nothing else to install. Needs Wi-Fi and Windows, a Mac (Apple chip or
      Intel, tested on macOS 15) or an Android phone (7 or newer, tested on Android 14).</div>
 
   <div class="card warn">
-    <b>Only partly tested on real hardware.</b> An earlier, larger build of the Android app completed a real install on
-    a controller and Solo that already had Open Solo 4. The Open Solo firmware update, and the Windows and Mac setups,
-    have not been run on real devices yet, and the current smaller files have passed simulated installs only. Use a spare
-    controller and Solo, and keep a way to restore them (Open Solo clean install).
+    <b>Beta.</b> Solo-NG itself has been tested on real controllers with a 3DR Solo and with an OpenIPC camera. Of the
+    setup apps, the Android app has completed a real install on a controller and Solo that already had Open Solo 4; the
+    Open Solo firmware update, and the Windows and Mac setups, have passed simulated installs only so far. Use a spare
+    controller and Solo if you can, and keep a way to restore them (Open Solo clean install).
   </div>
 
   <div class="card warn">
@@ -83,7 +84,7 @@
 
   <h2>Hardware</h2>
   <ul>
-    <li>3DR Solo controller. The stock Wi-Fi card does 2.4 GHz; a Compex WLE200NX card adds 5.8 GHz (see below).</li>
+    <li>3DR Solo controller. The stock Wi-Fi card does 2.4 GHz (SoloLink); a Compex WLE200NX card adds 5.8 GHz (see below).</li>
     <li>3DR Solo, or an OpenIPC camera with WFB-NG (5.8 GHz, needs the WLE200NX).</li>
     <li>An HDMI screen or goggles on the controller.</li>
   </ul>
@@ -94,15 +95,18 @@
   <table>
     <tr><th></th><th>Stock card (2.4 GHz)</th><th>Compex WLE200NX (2.4 + 5.8 GHz)</th></tr>
     <tr><td>Normal Solo mode</td><td>Yes</td><td>Yes</td></tr>
-    <tr><td>Solo-NG with a 3DR Solo (WFB-NG 2.4 GHz)</td><td>Yes</td><td>Yes</td></tr>
+    <tr><td>HDMI on-screen display and settings menu with the Solo</td><td>Yes</td><td>Yes</td></tr>
     <tr><td>OpenIPC cameras (WFB-NG 5.8 GHz)</td><td>No: the controller stays in Solo mode and shows "No 5GHz card"</td><td>Yes</td></tr>
     <tr><td>Phone settings page, HDMI menu</td><td>Yes</td><td>Yes, and the page shows which card is fitted</td></tr>
   </table>
   <ul>
-    <li><b>At power-on</b> the controller can start as a normal Solo controller, go straight to Solo-NG with the Solo
-        (2.4 GHz), go straight to an OpenIPC camera (5.8 GHz), or ask you on its screen. Set this on the phone page
-        (<code>http://10.1.1.1/</code> on the controller's Wi-Fi) or the HDMI menu.</li>
-    <li><b>A + B for 3 seconds</b> switches between normal Solo mode and Solo-NG.</li>
+    <li><b>At power-on</b> the controller starts as a normal Solo controller (Stock SoloLink), goes straight to an
+        OpenIPC camera (OpenIPC 5 GHz), or asks you on its screen: <b>A</b> for the Solo, <b>B</b> for OpenIPC, and after
+        30 seconds whichever you used last. Set this on the phone page (<code>http://10.1.1.1/</code> on the
+        controller's Wi-Fi) or in the HDMI menu.</li>
+    <li><b>HDMI menu:</b> hold <b>Preset 1</b> for about 3 seconds while the vehicle is disarmed. Right stick to move,
+        <b>A</b> to open or change, <b>B</b> to go back, <b>Pause</b> to save. It sets the on-screen display, the power-on
+        choice and ArduPilot parameters.</li>
     <li><b>With the 5 GHz card</b>, the controller's own SoloLink Wi-Fi still works.
         The Wi-Fi name, password and pairing stay the same.</li>
   </ul>

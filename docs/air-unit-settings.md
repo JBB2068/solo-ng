@@ -124,5 +124,5 @@ Usable video rate is roughly PHY rate x 8/12 minus ~15 % overhead. Raise one ste
 
 1. `gs.key` is already on the controller (`/opt/solo-openipc/keys/gs.key`).
 2. Fit the WLE200NX; check `iw phy phy0 info | grep 5805` shows channel 161 enabled.
-3. Video starts with `start-video.sh` (or at boot with `BOOT_VIDEO=auto`); settings mode (Preset 1 + Preset 2) brings the
+3. Video starts with `start-video.sh` (or at power-on with `VEHICLE=camera`); settings mode (Preset 1 + Preset 2) brings the
    phone page back. Logs: `/log/solo-openipc/` (`start-video.log`, `wfb_rx-video.log`, `gst-video.log`, `osd.log`).

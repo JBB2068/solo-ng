@@ -15,7 +15,7 @@ Rounded translucent panels, anchored to the screen corners, as in SoloWebUtility
 
 ```
 (o RTL      ARMED)            ( HDG 78° E )            (▪▪▪ 14 3D FIX | [■■■ ] 80%  16.2 V · 10.5 A)
-(CPU 76°C)                                                       (▂▄▆ -61 dBm      FEC 1  LOST 1)
+                                                                 (▂▄▆ -61 dBm      FEC 1  LOST 1)
 
                                         -|-
                               (o STATUSTEXT, 8 s)
@@ -32,10 +32,9 @@ autopilot message bar. Solo-NG additions to SoloWebUtility2's program:
 | Addition | Detail |
 |---|---|
 | Video link panel | `--wfb-log wfb_rx-video.log`: best antenna RSSI with signal bars (green > -70 dBm, amber > -80), FEC-recovered and lost packets/s; "NO VIDEO LINK" after 3 s without stats |
-| Solo CPU temperature panel | `NAMED_VALUE_FLOAT` "CPU_TEMP"; white < 85 °C, amber < 93 °C, red above |
 | Splash while no video | `--splash` raw RGB565 (start-video.sh unpacks `share/solo-ng.fb.gz` to `/var/run`): while the VPU decodes nothing, colour key off and the panels over the splash; key + opacity again when frames come |
 | Settings from openipc.conf | `--settings etc/openipc.conf` reads the `OSD_*` keys below, re-read within a second of a change |
-| Units | distance m/ft, speed m/s / km/h / mph / kn, temperature °C/°F |
+| Units | distance m/ft, speed m/s / km/h / mph / kn |
 | `--demo` | moving sample values (previews, `test-osd.sh`) |
 
 How it blends: fb0 stays RGB565 in colour-key mode (magenta = video). The plane's global alpha is `OSD_OPACITY`, so
@@ -54,7 +53,6 @@ PIL). `scripts/host/deploy-osd.cmd` builds and copies it.
 
 ```
 [LOITER  (ARMED)]                                [|ll -52dBm  FEC 2  LOST 0]
-[| CPU 82°C]
 
                         [(Low battery)]          (STATUSTEXT, 6 s)
               [^ 23m  v1.2m/s  (~) 41km/h  ^ 180m]
@@ -68,7 +66,6 @@ small text the altitude/speed line sits on the bottom row between battery and GP
 | Item | Source | Colours |
 |---|---|---|
 | Flight mode, armed | `HEARTBEAT` (ArduCopter mode names; other vehicles show the number) | ARMED red badge, DISARMED green badge |
-| Solo CPU temperature | `NAMED_VALUE_FLOAT` "CPU_TEMP" from the Solo's `mav_serial.py`, hidden after 6 s without one | white below 85 °C, amber below 93 °C, else red |
 | Video link | last `PKT` / `RX_ANT` lines of `wfb_rx-video.log`: best antenna RSSI, FEC-recovered and lost packets per second | signal icon green > -70 dBm, amber > -80, else red; "NO VIDEO LINK" red badge after 3 s without stats |
 | Battery | `SYS_STATUS` remaining %, voltage, current | icon and % green > 30, amber > 15, else red |
 | Altitude, climb, speed, home distance | `GLOBAL_POSITION_INT` relative alt, `VFR_HUD` climb and ground speed, distance to `HOME_POSITION` (or the position at arming) | units below |
@@ -136,7 +133,6 @@ phone page it shows the next time video starts (the page and the video can't use
 | `OSD_UNITS` | metric | or imperial: the default for the three below |
 | `OSD_DIST_UNIT` | (from `OSD_UNITS`) | `m` (m, km, m/s) or `ft` (ft, mi, ft/s): altitude, home distance, climb |
 | `OSD_SPEED_UNIT` | (from `OSD_UNITS`: m/s or mph) | `ms`, `kmh`, `mph` or `kn` |
-| `OSD_TEMP_UNIT` | (from `OSD_UNITS`) | `c` or `f` |
 | `OSD_TEXT_SIZE` | m | panels: 0.85x, 1x, 1.25x; classic: `s` 16x28, `m` 20x36, `l` 24x45 px characters |
 | `OSD_BG` | dark | panel / box colour: `dark`, `grey`, `blue` or `none` (panels: text only) |
 | `OSD_OPACITY` | 65 | panels: 10-100 %, the whole overlay over the video |

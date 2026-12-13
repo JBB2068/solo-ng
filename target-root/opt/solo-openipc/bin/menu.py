@@ -16,15 +16,10 @@
 #                 keeps running), closes it on arming, left-stick or flight-button use,
 #                 settings mode or idle. Sends us "open", "close why", "stick r p t y",
 #                 "btn id event" on 127.0.0.1:MENU_PORT; we answer "alive" (1 s) and
-#                 "close" / "switch" on MENU_CTL_PORT.
+#                 "close" on MENU_CTL_PORT.
 #   hdmi_osd      draws what we send as "MENU" text on its extras port (OSD_EXTRAS_PORT).
 #   web/settings_server.py   its whitelist (validate) and write_conf do every write
 #                 to etc/openipc.conf, the same as the phone page.
-#   the Solo      bin/mav_serial.py takes Solo settings over the radio link:
-#                 COMMAND_LONG MAV_CMD_USER_3 (31012) param1 = setting, param2 = value,
-#                 MAV_CMD_USER_4 (31013) = report them all as NAMED_VALUE_INT "AIRn".
-#                 They are written to the Solo's etc/air.conf and apply at its next
-#                 Solo-NG start, like the phone page's Solo section.
 #
 #   menu.py               run (start-rc.sh starts it with the bridge when MENU=1)
 #   menu.py --dump PAGE   print the MENU text of a page (tests, previews)
@@ -51,6 +46,66 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import camera as cam      # OpenIPC camera settings over the IP tunnel (bin/camera.py)
 
 CAMERA_FLAG = "/var/run/solo-openipc-camera"
+# --stock: run by bin/stock_menu.py in Solo (stock SoloLink) mode: only the pages that
+# work there (OSD look, Controller, ArduPilot parameters, Status).
+STOCK = "--stock" in sys.argv
+
+# Stock mode: the A / B buttons are the Solo's shotmanager settings (what the Solo app
+# sets): SOLO_MESSAGE_GET/SET_BUTTON_SETTING (5 / 6) on its app port, TCP 5507,
+# <II type, length> + <iiii button, event, shot, mode>. Stored in the Solo's
+# /etc/shotmanager.conf. Value here: "s<shot>" or "m<ArduCopter mode>".
+SHOT_PORT = 5507
+SOLO_BTN = {"SOLO_BTN_A": 4, "SOLO_BTN_B": 5}
+SOLO_BTN_OPTS = [("m-1", "Nothing"), ("m5", "Loiter (FLY)"), ("m2", "Alt hold (manual)"),
+                 ("m16", "Position hold"), ("m0", "Stabilize"), ("m13", "Sport"), ("m11", "Drift"),
+                 ("m17", "Brake"), ("m3", "Auto"), ("m6", "RTL"), ("m21", "Smart RTL"), ("m9", "Land"),
+                 ("s1", "Orbit shot"), ("s2", "Cable cam shot"), ("s6", "Multipoint cable cam"),
+                 ("s3", "Zip line shot"), ("s7", "Pano shot"), ("s8", "Rewind shot"),
+                 ("s9", "Transect shot"), ("s10", "Return home shot")]
+
+
+def solo_buttons(values=None, timeout=2.0):
+    """Read (and first write, values: {key: "s1"...}) the Solo's A / B settings.
+    Returns {key: value} as read back, or raises socket.error."""
+    try:
+        ip = open("/var/run/solo.ip").read().strip()
+    except IOError:
+        raise socket.error("no Solo paired")
+    s = socket.create_connection((ip, SHOT_PORT), timeout)
+    try:
+        if values:
+            for k, v in values.items():
+                shot, mode = (int(v[1:]), -1) if v[0] == "s" else (-1, int(v[1:]))
+                s.sendall(struct.pack("<IIiiii", 6, 16, SOLO_BTN[k], 2, shot, mode))
+            time.sleep(0.3)
+        out, buf = {}, b""
+        for k in SOLO_BTN:
+            s.sendall(struct.pack("<IIiiii", 5, 16, SOLO_BTN[k], 2, 0, 0))
+        end = time.time() + timeout
+        while len(out) < len(SOLO_BTN) and time.time() < end:
+            s.settimeout(max(0.05, end - time.time()))
+            try:
+                d = s.recv(4096)
+            except socket.timeout:
+                break
+            if not d:
+                break
+            buf += d
+            while len(buf) >= 8:
+                typ, ln = struct.unpack("<II", buf[:8])
+                if len(buf) < 8 + ln:
+                    break
+                body, buf = buf[8:8 + ln], buf[8 + ln:]
+                if typ == 5 and ln == 16:
+                    b, e, shot, mode = struct.unpack("<iiii", body)
+                    for k, bid in SOLO_BTN.items():
+                        if bid == b:
+                            out[k] = ("s%d" % shot) if shot >= 0 else ("m%d" % mode)
+        return out
+    finally:
+        s.close()
+
+
 RC_STATUS = "/var/run/solo-openipc-rc.status"
 
 DEFAULTS = {"MENU_PORT": "14670", "MENU_CTL_PORT": "14671", "MENU_MAV_PORT": "14672",
@@ -67,15 +122,6 @@ BTN_A, BTN_B = 4, 5
 BTN_PAUSE = 3           # Save to vehicle on the parameter pages
 EV_CLICK_RELEASE = 2
 
-# The Solo's settings over the radio link (bin/mav_serial.py on the Solo)
-MAV_CMD_AIR_SET = 31012   # MAV_CMD_USER_3: param1 setting number, param2 value
-MAV_CMD_AIR_GET = 31013   # MAV_CMD_USER_4: report all as NAMED_VALUE_INT "AIR<n>"
-SOLO_COMPID = 191
-AIR_KEYS = {1: "VIDEO", 2: "VIDEO_BITRATE", 3: "VIDEO_GOP", 4: "INJECT_RATE",
-            5: "TXPOWER_MBM", 6: "VIDEO_FEC", 7: "VIDEO_TX_RCVBUF"}
-AIR_NUM = dict((v, k) for k, v in AIR_KEYS.items())
-ACK_WAIT = 1.0            # s per try
-ACK_TRIES = 3
 
 
 def log(msg):
@@ -182,7 +228,7 @@ def mav_frames(data):
 
 class Choice(object):
     """A setting with a fixed list of values. where: "osd" (written at once),
-    "conf" (openipc.conf on Save), "solo" (the Solo on Save), "mode" (a MODE_BUTTONS slot)."""
+    "conf" (openipc.conf on Save), "cam" (the camera on Save), "mode" (a MODE_BUTTONS slot)."""
 
     def __init__(self, key, label, options, where="conf", note=""):
         self.key, self.label, self.options, self.where, self.note = key, label, options, where, note
@@ -315,13 +361,6 @@ def mbps(v):
     return "%.1f Mbps" % (int(v) / 1e6)
 
 
-BITRATES = [(str(b), mbps(b)) for b in (800000, 1000000, 1200000, 1500000, 2000000, 2500000,
-                                         3000000, 4000000, 5000000, 6000000, 8000000)]
-GOPS = [(str(g), "%d frames" % g) for g in (10, 15, 20, 30, 45, 60, 90, 120)]
-INJECT = [("", "Driver default")] + [(r, "%s Mbps" % r) for r in ("6", "9", "12", "18", "24", "36", "48", "54")]
-TXPOWER = [("", "Driver default")] + [(str(m), "%d dBm" % (m // 100)) for m in (1000, 1300, 1500, 1700, 2000, 2300, 2500, 2800, 3000)]
-FECS = [(kn, kn) for kn in ("8/9", "8/10", "8/12", "8/14", "8/16")]
-RCVBUF = [(str(b), "%d KB" % (b // 1024)) for b in (262144, 524288, 1048576, 2097152)]
 ONOFF = [("1", "On"), ("0", "Off")]
 MODE_NAMES = ["STABILIZE", "ACRO", "ALT_HOLD", "AUTO", "GUIDED", "LOITER", "RTL", "CIRCLE",
               "LAND", "DRIFT", "SPORT", "FLIP", "AUTOTUNE", "POSHOLD", "BRAKE", "THROW",
@@ -338,14 +377,13 @@ PLANE_MODE_OPTS = [("", "Nothing")] + [(m, m.replace("_", " ")) for m in PLANE_M
                   [("slot%d" % i, "Mode slot %d" % i) for n, i in enumerate(range(1, 7))]
 MODE_BTN_NAMES = [("a", "A"), ("b", "B"), ("loiter", "Pause"), ("rtl", "Home")]
 TRIG_NAMES = [("press", "click"), ("short", "short hold"), ("long", "long hold")]
-PROFILE_NAMES = ["Lowest latency", "Low latency", "Balanced", "Long range", "Longest range"]
 
 
 def build_pages(camera):
     """{page id: (title, [items])}"""
     pages = {}
     main = [Page("video", "Video link"),
-            Page("solo", "Solo (air side)"),
+            Page("camera", "Camera (air side)"),
             Page("osd", "OSD look"),
             Page("buttons", "Flight mode buttons"),
             Page("plane_buttons", "Plane mode buttons"),
@@ -353,29 +391,11 @@ def build_pages(camera):
             Page("params", "ArduPilot parameters"),
             Page("status", "Status"),
             Action("Close", "close")]
-    if camera:
-        main[1] = Page("camera", "Camera (air side)")
     pages["main"] = ("Solo-NG settings", main)
     pages["video"] = ("Video link", [
-        Choice("LINK_PROFILE", "Latency / range",
-               [(str(i + 1), n) for i, n in enumerate(PROFILE_NAMES)] + [("", "Custom")], "conf",
-               "Solo and controller; next Solo-NG start"),
-        Choice("FEC_ADAPT", "Adaptive video FEC", ONOFF, "conf", "next Solo-NG start"),
         Info("Channel", lambda m: m.channel()),
         Info("Bandwidth", lambda m: m.cfg.get("BANDWIDTH", "")),
-        Info("Link ID", lambda m: m.cfg.get("LINK_ID", "")),
-        Action("Save", "save")])
-    pages["solo"] = ("Solo (air side)", [
-        Choice("VIDEO", "Video", ONOFF, "solo"),
-        Choice("VIDEO_BITRATE", "Video bitrate", BITRATES, "solo"),
-        Choice("VIDEO_GOP", "Keyframe interval", GOPS, "solo"),
-        Choice("VIDEO_FEC", "Video FEC (start)", FECS, "solo"),
-        Choice("INJECT_RATE", "Radio rate", INJECT, "solo"),
-        Choice("TXPOWER_MBM", "TX power", TXPOWER, "solo"),
-        Choice("VIDEO_TX_RCVBUF", "Video send buffer", RCVBUF, "solo"),
-        Info("Solo CPU", lambda m: m.solo_temp()),
-        Action("Reload from Solo", "solo_get"),
-        Action("Save to Solo", "save")])
+        Info("Link ID", lambda m: m.cfg.get("LINK_ID", ""))])
     labels = {"video0.size": "Resolution", "video0.fps": "Frame rate", "video0.bitrate": "Video bitrate",
               "video0.gopSize": "Keyframe interval", "video0.rcMode": "Bitrate mode",
               "video0.codec": "Codec", "image.mirror": "Mirror", "image.flip": "Flip",
@@ -392,7 +412,6 @@ def build_pages(camera):
         Choice("OSD_DIST_UNIT", "Distance", [("", "From units"), ("m", "m"), ("ft", "ft")], "osd"),
         Choice("OSD_SPEED_UNIT", "Speed", [("", "From units"), ("ms", "m/s"), ("kmh", "km/h"),
                                            ("mph", "mph"), ("kn", "kn")], "osd"),
-        Choice("OSD_TEMP_UNIT", "Temperature", [("", "From units"), ("c", "\xb0C"), ("f", "\xb0F")], "osd"),
         Choice("OSD_TEXT_SIZE", "Text size", [("s", "Small"), ("m", "Medium"), ("l", "Large")], "osd"),
         Choice("OSD_BG", "Panels", [("dark", "Dark"), ("grey", "Grey"), ("blue", "Blue"),
                                     ("none", "None (text only)")], "osd"),
@@ -409,28 +428,39 @@ def build_pages(camera):
             prows.append(Choice("%s.%s" % (b, t), "%s %s" % (bn, tn), PLANE_MODE_OPTS, "plane_mode"))
     prows.append(Action("Save (sticks restart)", "save"))
     pages["plane_buttons"] = ("Plane mode buttons", prows)
-    ctrl = [Choice("VEHICLE", "At power-on", [("camera", "OpenIPC 5 GHz"), ("solo_ng", "WFB-NG 2.4 GHz"),
-                                               ("solo", "Stock SoloLink"), ("ask", "Ask at bootup")],
+    ctrl = [Choice("VEHICLE", "At power-on", [("camera", "OpenIPC 5 GHz"), ("solo", "Stock SoloLink"),
+                                               ("ask", "Ask at bootup")],
                    "conf", "next power-on"),
             Choice("IDLE_SLEEP_MIN", "Screen sleep", [("0", "Never")] + [(str(n), "%d min" % n) for n in (5, 10, 20, 30, 60)],
                    "conf", "sticks restart"),
             Choice("DVR_AUTO_ARM", "Record when armed", ONOFF, "conf", "sticks restart"),
+            Choice("MENU_BUTTON", "Menu button (hold)", [("preset1", "Preset 1"), ("preset2", "Preset 2"),
+                                                         ("camera", "Camera")], "conf", "sticks restart"),
             Action("Save", "save"),
             Action("Use Browser Setup", "settings", "video pauses")]
-    if not camera:
-        ctrl.append(Action("Switch to Solo (stock)", "switch", "like A + B"))
     pages["ctrl"] = ("Controller", ctrl)
+    if STOCK:
+        pages["main"] = ("Solo settings", [Page("osd", "OSD look"), Page("ctrl", "Controller"),
+                                           Page("params", "ArduPilot parameters"), Page("status", "Status"),
+                                           Action("Close", "close")])
+        pages["ctrl"] = ("Controller", [ctrl[0],
+                                        Choice("SOLO_BTN_A", "A click", SOLO_BTN_OPTS, "shotbtn", "on the Solo"),
+                                        Choice("SOLO_BTN_B", "B click", SOLO_BTN_OPTS, "shotbtn", "on the Solo"),
+                                        Action("Save", "save"),
+                                        Info("Phone settings page", lambda m: "http://10.1.1.1/")])
     pages["params"] = ("ArduPilot parameters", list(PARAMS) + [
         Page("params_all", "All parameters"),
         Action("Save to vehicle", "save")])
     pages["status"] = ("Status", [
-        Info("Mode", lambda m: "Solo-NG, camera" if m.camera else "Solo-NG, Solo"),
+        Info("Mode", lambda m: "Solo-NG, OpenIPC camera"),
         Info("Video signal", lambda m: m.link_text()),
         Info("Video FEC / lost", lambda m: m.fec_text()),
-        Info("Solo CPU", lambda m: m.solo_temp()),
         Info("Controller CPU", lambda m: m.ctrl_temp()),
         Info("Channel / link ID", lambda m: "%s / %s" % (m.channel(), m.cfg.get("LINK_ID", ""))),
         Info("Sticks", lambda m: m.rc_text())])
+    if STOCK:
+        pages["status"] = ("Status", [Info("Mode", lambda m: "Solo (stock SoloLink)"),
+                                      Info("Controller CPU", lambda m: m.ctrl_temp())])
     return pages
 
 
@@ -694,12 +724,6 @@ class Menu(object):
         self.warned = False       # B pressed once with unsaved changes
         self.status = ("", "")
         self.status_t = 0.0
-        self.solo = {}            # Solo settings as last reported (AIR_KEYS names)
-        self.solo_t = 0.0
-        self.solo_cpu = None      # (deg C, time)
-        self.jobs = []            # pending Solo writes [(number, value)]
-        self.job = None           # (number, value, tries, deadline)
-        self.job_done = None      # what to do when the queue is empty
         self.out = []             # ("ctl"|"mav", payload) for the loop to send
         self.mav = Mav(int(cfg.get("GCS_SYSID", "255")), int(cfg.get("GCS_COMPID", "190")))
         self.tsys = int(cfg.get("TARGET_SYSID", "1"))
@@ -719,6 +743,7 @@ class Menu(object):
         self.cam = {}             # camera settings as last read
         self.cam_job = None       # cam.Job running
         self.cam_kind = ""        # "get" / "set"
+        self.solo_btn = {}        # stock mode: the Solo's A / B settings (solo_buttons)
 
     # -- values
     def value(self, it):
@@ -728,10 +753,10 @@ class Menu(object):
             return None if v is None else v / scale
         if it.key in self.staged:
             return self.staged[it.key]
-        if it.where == "solo":
-            return self.solo.get(it.key)
         if it.where == "cam":
             return self.cam.get(it.key) or None
+        if it.where == "shotbtn":
+            return self.solo_btn.get(it.key)
         if it.where in ("mode", "plane_mode"):
             b, t = it.key.split(".")
             key = "PLANE_MODE_BUTTONS" if it.where == "plane_mode" else "MODE_BUTTONS"
@@ -776,12 +801,6 @@ class Menu(object):
         if self.camera and self.cfg.get("CAMERA_CHANNEL"):
             return self.cfg["CAMERA_CHANNEL"]
         return self.cfg.get("CHANNEL", "")
-
-    def solo_temp(self, now=None):
-        now = now or time.time()
-        if self.solo_cpu and now - self.solo_cpu[1] < 6:
-            return "%.0f \xb0C" % self.solo_cpu[0]
-        return "--"
 
     def ctrl_temp(self):
         try:
@@ -828,15 +847,21 @@ class Menu(object):
         self.staged, self.warned = {}, False
         self.reload()
         self.status = ("", "")
-        if not self.camera:
-            self.solo_get(now, quiet=True)
+        if STOCK:
+            self.solo_btn_get()
         else:
             self.cam_get(now, quiet=True)
+
+    def solo_btn_get(self):
+        try:
+            self.solo_btn = solo_buttons()
+        except (socket.error, struct.error) as e:
+            self.solo_btn = {}
+            log("Solo buttons: %s" % e)
 
     def close(self):
         self.is_open = False
         self.staged = {}
-        self.jobs, self.job = [], None
 
     def reload(self):
         if ss is not None:
@@ -872,9 +897,7 @@ class Menu(object):
         self.page, self.sel, self.top = page, 0, 0
         self.staged, self.warned = {}, False
         self.reload()
-        if page == "solo":
-            self.solo_get(now, quiet=bool(self.solo))
-        elif page == "camera":
+        if page == "camera":
             self.cam_get(now)
         elif page == "params":
             # the whole table over MAVFTP when the vehicle has it (a few seconds), else
@@ -938,8 +961,6 @@ class Menu(object):
         cur = self.value(it)
         i = vals.index(cur) if cur in vals else (0 if d > 0 else len(vals) - 1) - d
         nv = vals[(i + d) % len(vals)]
-        if it.key == "LINK_PROFILE" and nv == "":      # "Custom" is only ever shown, not picked
-            nv = vals[(i + 2 * d) % len(vals)]
         if it.where == "osd":
             self.write_conf({it.key: nv}, now, quiet=True)
             self.say("%s: %s" % (it.label, it.show(nv)), "g", now)
@@ -952,8 +973,6 @@ class Menu(object):
     def select(self, now):
         it = self.items()[self.sel]
         if isinstance(it, Page):
-            if it.label == "solo" and self.camera:
-                return
             self.go(it.label, now)
         elif isinstance(it, Action):
             getattr(self, "act_" + it.fn)(now)
@@ -982,12 +1001,6 @@ class Menu(object):
             return
         self.out.append(("ctl", "close"))
 
-    def act_solo_get(self, now):
-        # Reload = start again from the Solo's values: drop this page's unsaved changes
-        # (Jon, 2026-12-08: they stayed on screen after a reload)
-        self.drop_staged()
-        self.solo_get(now)
-
     def act_cam_get(self, now):
         self.drop_staged()
         self.cam_get(now)
@@ -1002,16 +1015,9 @@ class Menu(object):
         self.say("Browser setup: video pauses", "w", now)
         spawn(["sh", BASE + "/settings-mode.sh", "on"])
 
-    def act_switch(self, now):
-        self.say("Switching to Solo...", "w", now)
-        self.out.append(("ctl", "switch"))
-
     def act_save(self, now):
         if not self.staged:
             self.say("Nothing changed", "", now)
-            return
-        if self.page == "solo":
-            self.solo_set(dict(self.staged), now, then=None)
             return
         if self.page == "camera":
             if self.cam_job is not None:
@@ -1035,25 +1041,6 @@ class Menu(object):
             self.say("Sending to the vehicle...", "", now)
             self.next_pjob(now)
             return
-        if self.page == "video":
-            ch = dict(self.staged)
-            prof = ch.pop("LINK_PROFILE", None)
-            if ch:
-                if not self.write_conf(ch, now):
-                    return
-            if prof:
-                if self.camera:
-                    self.say("Latency / range: Solo only for now", "w", now)
-                    return
-                name, ctrl, solo = ss.link_profile(int(prof))
-                solo = dict(solo)
-                solo["VIDEO_FEC"] = "%s/%s" % (solo.pop("VIDEO_FEC_K"), solo.pop("VIDEO_FEC_N"))
-                # The Solo first, as the phone page: FEC_START must match its k/n.
-                self.solo_set(solo, now, then=("profile", ctrl, name), profile=True)
-                return
-            self.staged = {}
-            self.say("Saved: next Solo-NG start", "g", now)
-            return
         if self.page in ("buttons", "plane_buttons"):
             key = "PLANE_MODE_BUTTONS" if self.page == "plane_buttons" else "MODE_BUTTONS"
             mb = self.mode_buttons(key)
@@ -1066,8 +1053,25 @@ class Menu(object):
                 spawn(["sh", BASE + "/settings-mode.sh", "apply"])
             return
         if self.page == "ctrl":
+            btn = dict((k, v) for k, v in self.staged.items() if k in SOLO_BTN)
+            if btn:
+                got = {}
+                try:
+                    got.update(solo_buttons(values=btn))
+                except (socket.error, struct.error, ValueError) as e:
+                    self.say("Not saved: %s" % e, "b", now)
+                    return
+                self.solo_btn.update(got)
+                if [k for k in btn if got.get(k) != btn[k]]:
+                    self.say("The Solo did not take it", "b", now)
+                    return
+                for k in btn:
+                    del self.staged[k]
+                if not self.staged:
+                    self.say("Saved on the Solo", "g", now)
+                    return
             if self.write_conf(dict(self.staged), now):
-                restart = "IDLE_SLEEP_MIN" in self.staged or "DVR_AUTO_ARM" in self.staged
+                restart = "IDLE_SLEEP_MIN" in self.staged or "DVR_AUTO_ARM" in self.staged or "MENU_BUTTON" in self.staged
                 self.staged = {}
                 self.say("Saved" + (": the sticks restart now" if restart else ": next power-on"), "g", now)
                 if restart:
@@ -1125,66 +1129,6 @@ class Menu(object):
             self.say("Camera: %s" % res, "b", now)
         return True
 
-    # -- the Solo over the radio link
-    def solo_get(self, now, quiet=False):
-        self.out.append(("mav", self.mav.command_long(self.tsys, SOLO_COMPID, MAV_CMD_AIR_GET, 0.0)))
-        if not quiet:
-            self.say("Asking the Solo...", "", now)
-        self.solo_ask_t = now
-
-    def solo_set(self, changes, now, then=None, profile=False):
-        jobs = []
-        for k, v in sorted(changes.items()):
-            if k == "VIDEO_FEC":
-                kk, nn = v.split("/")
-                num = int(kk) * 100 + int(nn)
-            elif v == "":
-                num = 0 if k == "INJECT_RATE" else -1
-            else:
-                num = int(v)
-            jobs.append((AIR_NUM[k], num))
-        self.jobs = jobs
-        self.job = None
-        self.job_done = (then, profile, changes)
-        self.say("Sending to the Solo...", "", now)
-        self.next_job(now)
-
-    def next_job(self, now):
-        if self.job is None and self.jobs:
-            n, v = self.jobs.pop(0)
-            self.job = [n, v, 0, 0.0]
-        if self.job is None:
-            then, profile, changes = self.job_done or (None, False, {})
-            self.job_done = None
-            self.solo.update(changes)
-            self.staged = {}
-            if then and then[0] == "profile":
-                # LINK_PROFILE / FEC_LEVELS / FEC_START from the profile table, written as the
-                # phone page does: the whitelist refuses LINK_PROFILE, and before 2026-12-08 that
-                # failed quietly, so the controller kept the old step (Jon: "back to Balanced").
-                try:
-                    self.raw_conf(then[1])
-                except Exception as e:
-                    self.say("Solo saved, controller not: %s" % e, "b", now)
-                    return
-                log("saved %s" % ", ".join("%s=%s" % kv for kv in sorted(then[1].items())))
-                self.say("%s saved: next Solo-NG start" % then[2], "g", now)
-            else:
-                if not profile and ss is not None and \
-                        any(k in changes for k in ("INJECT_RATE", "VIDEO_BITRATE", "VIDEO_FEC", "VIDEO_TX_RCVBUF")):
-                    self.raw_conf({"LINK_PROFILE": ""})    # set by hand: the slider shows "Custom"
-                self.say("Saved on the Solo: next Solo-NG start", "g", now)
-            self.solo_get(now, quiet=True)
-            return
-        if self.job[2] >= ACK_TRIES:
-            self.say("Solo not answering: nothing more sent", "b", now)
-            self.jobs, self.job, self.job_done = [], None, None
-            return
-        self.job[2] += 1
-        self.job[3] = now + ACK_WAIT
-        self.out.append(("mav", self.mav.command_long(self.tsys, SOLO_COMPID, MAV_CMD_AIR_SET,
-                                                      float(self.job[0]), float(self.job[1]))))
-
     def next_pjob(self, now):
         if self.pjob is None and self.pjobs:
             n, v, t = self.pjobs.pop(0)
@@ -1236,12 +1180,6 @@ class Menu(object):
             self.pjob = None
             self.next_pjob(now)
 
-    def raw_conf(self, changes):
-        """Internal values the page's whitelist doesn't take (LINK_PROFILE)."""
-        if ss is not None:
-            ss.write_conf(changes)
-            self.reload()
-
     def on_mav(self, data, now):
         changed = False
         for msgid, sysid, compid, p in mav_frames(data):
@@ -1254,50 +1192,9 @@ class Menu(object):
                     self.fetch.ftp.on_reply(p, now)
                     changed = True
                 continue
-            if compid != SOLO_COMPID:
-                continue
-            if msgid == 252 and len(p) >= 18:           # NAMED_VALUE_INT
-                v = struct.unpack("<i", p[4:8])[0]
-                name = text(p[8:18]).split("\0")[0]
-                if name.startswith("AIR") and name[3:].isdigit() and int(name[3:]) in AIR_KEYS:
-                    k = AIR_KEYS[int(name[3:])]
-                    if k == "VIDEO_FEC":
-                        val = "%d/%d" % (v // 100, v % 100)
-                    elif k == "INJECT_RATE":
-                        val = str(v) if v > 0 else ""
-                    elif k == "TXPOWER_MBM":
-                        val = str(v) if v >= 0 else ""
-                    else:
-                        val = str(v)
-                    if self.solo.get(k) != val:
-                        changed = True
-                    self.solo[k] = val
-                    self.solo_t = now
-            elif msgid == 251 and len(p) >= 18:         # NAMED_VALUE_FLOAT
-                if text(p[8:18]).split("\0")[0] == "CPU_TEMP":
-                    self.solo_cpu = (struct.unpack("<f", p[4:8])[0], now)
-            elif msgid == 77 and len(p) >= 3:           # COMMAND_ACK
-                cmd, res = struct.unpack("<HB", p[:3])
-                if cmd == MAV_CMD_AIR_SET and self.job is not None:
-                    if res == 0:
-                        self.job = None
-                        self.next_job(now)
-                    else:
-                        why = {1: "Solo armed", 2: "value refused", 3: "Solo too old", 4: "write failed"}
-                        self.say("Solo: %s" % why.get(res, "refused %d" % res), "b", now)
-                        self.jobs, self.job, self.job_done = [], None, None
-                    changed = True
-                elif cmd == MAV_CMD_AIR_GET:
-                    if res == 0 and self.status[0] == "Asking the Solo...":
-                        self.say("Solo settings loaded", "g", now)
-                    elif res != 0:
-                        self.say("Solo can't report (update its mav_serial.py)", "b", now)
-                    changed = True
         return changed
 
     def tick(self, now):
-        if self.job is not None and now >= self.job[3]:
-            self.next_job(now)
         if self.pjob is not None and now >= self.pjob[4]:
             self.next_pjob(now)
         if self.fetch is not None:
@@ -1311,8 +1208,6 @@ class Menu(object):
                 self.say("Read from the vehicle", "g", now)
             elif self.param_seen_t <= self.read_t and now - self.read_t > 3:
                 self.say("Vehicle not answering", "b", now)
-        if self.status[0] == "Asking the Solo..." and now - getattr(self, "solo_ask_t", now) > 3:
-            self.say("Solo not answering (is it in Solo-NG?)", "b", now)
 
     # -- drawing (text for hdmi_osd, see menu_feed in build/hdmi_osd/hdmi_osd.c)
     def render(self, now=None):
@@ -1334,8 +1229,6 @@ class Menu(object):
             val = ""
             if isinstance(it, Page):
                 fl += "a"
-                if it.label == "solo" and self.camera:
-                    fl += "d"
             elif isinstance(it, Action):
                 fl += "a"
                 val = it.value
@@ -1351,7 +1244,7 @@ class Menu(object):
             elif isinstance(it, Choice):
                 fl += "e"
                 v = self.value(it)
-                if it.where in ("solo", "cam") and v is None:
+                if it.where == "cam" and v is None:
                     fl += "d"
                 if it.key in self.staged:
                     fl += "c"
@@ -1438,11 +1331,12 @@ def load_conf():
 
 
 def main():
-    if len(sys.argv) == 3 and sys.argv[1] == "--dump":
+    argv = [a for a in sys.argv if a != "--stock"]
+    if len(argv) == 3 and argv[1] == "--dump":
         m = Menu(load_conf(), os.path.exists(CAMERA_FLAG))
         m.is_open = True
-        if sys.argv[2] != "main":
-            m.go(sys.argv[2])
+        if argv[2] != "main":
+            m.go(argv[2])
         sys.stdout.write(m.render() + "\n")
         return
     cfg = load_conf()
@@ -1456,7 +1350,7 @@ def main():
     osd = ("127.0.0.1", int(cfg["OSD_EXTRAS_PORT"]))
     ctl = ("127.0.0.1", int(cfg["MENU_CTL_PORT"]))
     uplink = ("127.0.0.1", int(cfg["MAV_UPLINK_PORT"]))
-    log("menu up: events udp:%s, solo mavlink udp:%s, drawing -> %s" % (cfg["MENU_PORT"], cfg["MENU_MAV_PORT"], osd))
+    log("menu up: events udp:%s, mavlink udp:%s, drawing -> %s" % (cfg["MENU_PORT"], cfg["MENU_MAV_PORT"], osd))
     next_alive = 0.0
     next_draw = 0.0
     last_ev = 0.0

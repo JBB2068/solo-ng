@@ -79,8 +79,10 @@ def stub(tool, args):
         out = CONF
     elif "MHz" in line:
         out = "* 5805 MHz [161]\n" if s["card5"] else ""
-    elif "solo-ng-solo/install.sh" in line:
-        s["log"].append("solo install" + line.split("drone.key", 1)[-1])
+    elif "uninstall-air.sh" in line and "echo old" in line:
+        out = ""                    # no part of an older version on the Solo
+    elif "uninstall-air.sh" in line:
+        s["log"].append("solo tidy")
     elif "install.sh" in line:
         s["log"].append("ctrl install" + "".join(" " + w for w in ("--check", "--vehicle solo", "--vehicle camera") if w in line))
     (d / "state.json").write_text(json.dumps(s))
@@ -117,8 +119,7 @@ def run(name, want_rc, want_log, want_text=(), args=(), answer="", c="4.0.0", s=
 def main():
     cup = ["ctrl image", "ctrl start"]
     full = ["utility full install", "ctrl key"]
-    solo_in = "solo install --set CHANNEL=1 --set BANDWIDTH=HT20 --set LINK_ID=7669206 --set VIDEO_FEC_K=8 --set VIDEO_FEC_N=14"
-    both_in = ["ctrl install --vehicle solo", solo_in]
+    both_in = ["ctrl install --vehicle solo"]
     cam_in = ["ctrl install --vehicle camera"]
     ok = [
         # with a Solo

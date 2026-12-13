@@ -28,7 +28,7 @@ LOOKS = [
     ("no-panels-100", {"OSD_BG": "none", "OSD_OPACITY": "100"}),
 ]
 DEFAULTS = {"OSD_OPACITY": "65", "OSD_TEXT_SIZE": "m", "OSD_BG": "dark", "OSD_UNITS": "metric",
-            "OSD_DIST_UNIT": "", "OSD_SPEED_UNIT": "", "OSD_TEMP_UNIT": ""}
+            "OSD_DIST_UNIT": "", "OSD_SPEED_UNIT": ""}
 
 
 def sample_video():

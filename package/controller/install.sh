@@ -6,12 +6,13 @@
 #   sh install.sh                      install or update
 #     --conf FILE        take the settings from another controller's openipc.conf
 #     --gs-key FILE      radio key of the controller (gs.key); not part of the package
-#     --drone-key FILE   the matching drone.key (lets the controller check / update the Solo)
+#     --drone-key FILE   the matching drone.key (for the air unit; the page offers it as a download)
 #     --vehicle solo|camera   what it will fly. Only fills in what is not there yet:
-#                        new settings: solo = WFB-NG channel 1 (2.4 GHz), camera = start in
-#                        OpenIPC camera mode; no radio key yet: solo = a new private pair is
-#                        made, camera = OpenIPC's public default key (what cameras come with)
-#     --splash           Solo-NG picture on HDMI while booting
+#                        new settings: solo = Stock SoloLink at power-on, camera = start in
+#                        OpenIPC camera mode; no radio key yet: OpenIPC's public default
+#                        key (what cameras come with)
+#     --no-splash        keep the stock 3DR boot pictures on HDMI. By default the Solo-NG
+#                        picture replaces them (install-boot-splash.sh; uninstall.sh undoes it)
 
 #
 # What it changes:
@@ -20,6 +21,7 @@
 #   /etc/rc.local           one line that starts boot.sh    (backup *.solo-openipc.bak)
 #   /etc/hostapd.conf       only if the Wi-Fi card needs it (wifi-card.sh, backup *.bak-solo-ng);
 #                           checked again at every start, so the card can be swapped later
+#   /usr/bin/psplash, /3dr.fb.gz   Solo-NG boot picture (stock ones kept as *.bak)
 #   /etc/inittab            only undoes an older "ground station" install (backup too)
 # The controller still boots as a normal Solo controller. Hold A + B for 3 s to switch.
 # Undo: sh /opt/solo-openipc/uninstall.sh. Nothing takes effect before a reboot.
@@ -29,7 +31,7 @@
 R=${SOLO_NG_ROOT:-}
 BASE=$R/opt/solo-openipc
 HERE=$(cd "$(dirname "$0")" && pwd)
-CHECK=0; CONF=; GSKEY=; DRONEKEY=; SPLASH=0; VEH=
+CHECK=0; CONF=; GSKEY=; DRONEKEY=; SPLASH=1; VEH=
 
 die() { echo "STOP: $*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
@@ -38,7 +40,8 @@ while [ $# -gt 0 ]; do
     --conf) CONF=$2; shift ;;
     --gs-key) GSKEY=$2; shift ;;
     --drone-key) DRONEKEY=$2; shift ;;
-    --splash) SPLASH=1 ;;
+    --splash) SPLASH=1 ;;       # the default; kept for older scripts
+    --no-splash) SPLASH=0 ;;
     --vehicle) VEH=$2; shift
         case "$VEH" in solo|camera) ;; *) die "--vehicle solo or camera" ;; esac ;;
     *) die "unknown option $1 (see the top of install.sh)" ;;
@@ -103,7 +106,7 @@ python "$HERE/merge_conf.py" "$HERE/files/etc/openipc.conf" $OLD > $BASE/etc/ope
 set_new() { sed -i "s|^$1=[^ #]*|$1=$2|" $BASE/etc/openipc.conf.new && grep -q "^$1=$2" $BASE/etc/openipc.conf.new || die "$1 not set"; }
 if [ -z "$OLD" ]; then
     case "$VEH" in
-    solo)   set_new CHANNEL 1; set_new VEHICLE solo ;;
+    solo)   set_new VEHICLE solo ;;
     camera) set_new VEHICLE camera ;;
     esac
 fi
@@ -123,22 +126,16 @@ put_key() { # file, name: an existing different key is kept in keys/old-<time>/
 put_key "$GSKEY" gs.key
 put_key "$DRONEKEY" drone.key
 if [ ! -s $BASE/keys/gs.key ]; then
-    case "$VEH" in
-    solo)
-        (umask 077; cd $BASE/keys && $BASE/bin/wfb_keygen >/dev/null 2>&1) && [ -s $BASE/keys/drone.key ] || die "no key pair made"
-        echo "made a new private radio key pair" ;;
-    camera)
-        put_key $BASE/share/openipc-default-key.bin gs.key
-        put_key $BASE/share/openipc-default-key.bin drone.key
-        echo "radio key: OpenIPC's public default. Anyone can use it: make your own pair once it all works" ;;
-    esac
+    put_key $BASE/share/openipc-default-key.bin gs.key
+    put_key $BASE/share/openipc-default-key.bin drone.key
+    echo "radio key: OpenIPC's public default. Anyone can use it: make your own pair once it all works"
 fi
 
 # SoloLink Wi-Fi settings for the card that is fitted (boot.sh checks it again at every start).
 echo "Wi-Fi: $(SOLO_NG_ROOT=$R sh $BASE/wifi-card.sh --no-restart)"
 
 # Start at boot, stock Solo controller first (hold A + B to switch).
-SOLO_NG_ROOT=$R sh $BASE/install-boot-default.sh --switch >/tmp/solo-ng-boot.txt 2>&1 || \
+SOLO_NG_ROOT=$R sh $BASE/install-boot-default.sh >/tmp/solo-ng-boot.txt 2>&1 || \
     { cat /tmp/solo-ng-boot.txt; die "start at boot not set up"; }
 grep -q '# solo-openipc$' $R/etc/rc.local || die "the rc.local line is missing"
 rm -f /tmp/solo-ng-boot.txt

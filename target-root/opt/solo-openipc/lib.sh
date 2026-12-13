@@ -10,13 +10,12 @@ card_can_tune() {
 # Settings mode: AP up for the phone page, video and radio link paused.
 SETTINGS_FLAG=/var/run/solo-openipc-settings
 SHOT_FILE=/var/run/solo-openipc-shot.txt   # rc_bridge shows this in the screen's top bar
-# Exists while Solo-NG runs with an OpenIPC camera instead of a Solo (VEHICLE=camera,
-# solo-ng-mode.sh camera): no Solo handshake, no fallback to stock, IP tunnel on.
+# Exists while Solo-NG runs with an OpenIPC camera (VEHICLE=camera,
+# solo-ng-mode.sh camera): IP tunnel on.
 CAMERA_FLAG=/var/run/solo-openipc-camera
 
-# Two links, two bands: CHANNEL is the Solo's WFB-NG channel (2.4 GHz with the stock
-# card), CAMERA_CHANNEL the OpenIPC camera's (5.8 GHz Sphere Link). In camera mode
-# every script uses CAMERA_CHANNEL as CHANNEL.
+# CAMERA_CHANNEL is the OpenIPC camera's channel (5.8 GHz). In camera mode every
+# script uses it as CHANNEL.
 camera_channel() { [ -n "$CAMERA_CHANNEL" ] && CHANNEL=$CAMERA_CHANNEL; }
 [ -e $CAMERA_FLAG ] && camera_channel
 

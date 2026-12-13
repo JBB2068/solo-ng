@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render the HDMI settings menu (bin/menu.py drawn by build/hdmi_osd) to PNGs on the PC,
 over the demo OSD and a sample frame. Uses the real menu code with sample settings,
-Solo values and ArduPilot parameters (no controller needed). Run in WSL from the repo root:
+camera values and ArduPilot parameters (no controller needed). Run in WSL from the repo root:
 
     python3 scripts/host/hdmi-menu-preview.py OUTDIR [VIDEO.png]
 """
@@ -28,8 +28,8 @@ def load(name, path):
 def fake_settings_server():
     """Just enough of web/settings_server.py (Python 2 only) for the menu to read values."""
     ss = types.ModuleType("settings_server")
-    conf = {"CHANNEL": "161", "LINK_ID": "7669206", "BANDWIDTH": "HT20", "LINK_PROFILE": "3",
-            "FEC_ADAPT": "1", "OSD_UNITS": "metric", "OSD_SPEED_UNIT": "kmh", "OSD_TEXT_SIZE": "m",
+    conf = {"CHANNEL": "161", "LINK_ID": "7669206", "BANDWIDTH": "HT20",
+            "OSD_UNITS": "metric", "OSD_SPEED_UNIT": "kmh", "OSD_TEXT_SIZE": "m",
             "OSD_BG": "dark", "OSD_OPACITY": "65", "VEHICLE": "solo", "IDLE_SLEEP_MIN": "10",
             "MODE_BUTTONS": "fly.press:LOITER rtl.press:RTL loiter.press:BRAKE a.press:ALT_HOLD"}
     ss.read_conf = lambda: dict(conf)
@@ -57,14 +57,10 @@ def main():
     bg = os.path.join(out, "bg.ppm")
     video.save(bg)
 
-    m = M.Menu(dict(M.DEFAULTS, **M.ss.read_conf()))
+    m = M.Menu(dict(M.DEFAULTS, **M.ss.read_conf()), camera=True)
     m.is_open = True
-    solo = M.Mav(1, 191)
     ap = M.Mav(1, 1)
     now = 1000.0
-    m.on_mav(b"".join(solo.frame(252, 44, struct.pack("<Ii10s", 0, v, ("AIR%d" % n).encode()))
-                      for n, v in [(1, 1), (2, 2500000), (3, 30), (4, 24), (5, -1), (6, 812), (7, 1048576)])
-             + solo.frame(251, 170, struct.pack("<If10s", 0, 84.0, b"CPU_TEMP")), now)
     params = [("RTL_ALT", 1500, 4), ("RTL_LOIT_TIME", 5000, 6), ("LAND_SPEED", 50, 4), ("WPNAV_SPEED", 500, 9),
               ("LOIT_SPEED", 1250, 9), ("PILOT_SPEED_UP", 250, 4), ("PILOT_SPEED_DN", 0, 4),
               ("ANGLE_MAX", 3000, 4), ("FENCE_ENABLE", 1, 2), ("FENCE_ALT_MAX", 100, 9),
@@ -95,16 +91,11 @@ def main():
         m.stack, m.page, m.sel = [("main", 2, 0)], "osd", 2
         m.say("Speed: km/h", "g", now)
 
-    def solo_page():
-        m.stack, m.page, m.sel = [("main", 1, 0)], "solo", 1
-        m.staged = {"VIDEO_BITRATE": "3000000"}
-
     def params_page():
         m.stack, m.page, m.sel = [("main", 6, 0)], "params", 0
         m.staged = {"RTL_ALT": 2000}
 
     def camera_page():
-        m.camera, m.pages = True, M.build_pages(True)
         m.cam = {"video0.size": "1280x720", "video0.fps": "60", "video0.bitrate": "3000",
                  "video0.gopSize": "1", "video0.rcMode": "cbr", "video0.codec": "h264",
                  "image.mirror": "false", "image.flip": "false", "wireless.txpower": "40",
@@ -115,7 +106,6 @@ def main():
 
     shot("main", lambda: None)
     shot("osd", osd)
-    shot("solo", solo_page)
     shot("params", params_page)
     shot("camera", camera_page)
     os.remove(bg)

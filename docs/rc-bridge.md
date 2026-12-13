@@ -8,7 +8,6 @@ Files (staged in `target-root/opt/solo-openipc/`, deployed with `scripts\host\de
 | `start-rc.sh` / `stop-rc.sh` | Start/stop the bridge, the uplink `wfb_tx` and the telemetry `wfb_rx` |
 | `etc/openipc.conf` | "MAVLink link" section: ports, rate, channel map, trims, mode buttons |
 | `test-rc-bridge.sh` | Bench test without radio (from `scripts/target/`) |
-| `test-rc-radio.sh` | 2.4 GHz dry run on a temporary `mon0` with the test keys (from `scripts/target/`) |
 
 ## Data flow
 
@@ -68,7 +67,7 @@ STM32's button events (OpenSolo `artoo/src/button.h`):
 |---|---|---|
 | `press` | click, released within 0.5 s (ClickRelease, event 2) | on release |
 | `short` | held more than 0.5 s (ShortHold, 3) and released before 2.7 s | on release (Release, 1) |
-| `long` | held 2.7 s (LongHold, 5) | while still held; for A and B 1.5 s later, and not at all if the other one is held too (A + B = switch to stock) |
+| `long` | held 2.7 s (LongHold, 5) | while still held |
 
 Each trigger picks an ArduCopter mode, sent as `COMMAND_LONG` `MAV_CMD_DO_SET_MODE` (176, param1 = 1 custom mode, param2 =
 mode number) every 0.25 s until the vehicle's `HEARTBEAT` shows it, for up to 2 s. The STM32 top bar shows the mode name,
@@ -124,7 +123,7 @@ reports it 0-1000 in its input reports on TCP 5021 (msg 2003).
   Turn it round with `ZOOM_REVERSE=1`; turn it off with `ZOOM_WHEEL=0`.
 - Sent on 2 % of wheel movement, at most 5 a second, then shown as "Zoom NN%" in the top bar. The wheel's position is
   sent again whenever the vehicle reappears.
-- Not with a GoPro in the 3DR gimbal, nor while the HDMI menu is open. "No zoom camera" / "Zoom refused" if ArduPilot
+- Not while the HDMI menu is open. "No zoom camera" / "Zoom refused" if ArduPilot
   says no (said once).
 - Side effect (firmware): the wheel still sets the STM32's preset sweep speed.
 - Lag: the stock `stm32` daemon passes on one input report a second (`new InputReport(port, 1)` in `stm32.cpp`,

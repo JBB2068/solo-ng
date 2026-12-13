@@ -3,7 +3,9 @@
 #
 # Stock-mode half of the Solo / Solo-NG switch: watches the stock stm32
 # daemon's button events (TCP 5016, the same stream the stock app_server reads)
-# and runs "solo-ng-mode.sh ng" when A and B are both held for 3 s.
+# and runs "solo-ng-mode.sh ng" (camera mode) when A and B are both held for 3 s
+# with VEHICLE=camera. With solo / ask, A + B is only the stock pairing gesture.
+# (WFB-NG 2.4 GHz with the Solo was removed on 2026-12-13.)
 #
 # It also tells the user what is going on, on the controller screen, while in stock
 # mode (docs/vehicle-choice.md, "On the screen"):
@@ -16,8 +18,11 @@
 # 5015 (the same trick as rc_bridge.py's idle screen) for those few seconds only.
 #
 # In Solo-NG mode (/var/run/solo-openipc-ng exists) it lets go of the button
-# port: rc_bridge.py owns the buttons then and handles A + B itself.
+# port: rc_bridge.py owns the buttons then.
 # Started by boot.sh; restarted by boot.sh's loop if it exits.
+# It also runs bin/stock_menu.py (HDMI OSD + settings menu in stock mode) and
+# bin/sprop_fill.py (stock HDMI video start) while in stock mode, and stops them
+# when Solo-NG starts.
 
 import os
 import socket
@@ -41,32 +46,26 @@ EV_HELD = 5             # "held ~3 s" event on Open Solo 4
 EV_RELEASES = (1, 2, 7, 8)
 PAIR_S = 1.5            # both held within this many seconds = the combo
 MODE_FLAG = "/var/run/solo-openipc-ng"
+ASKING = "/var/run/solo-openipc-asking"   # boot_ask.py is asking A / B (boot.sh)
 MSG_FILE = "/var/run/solo-openipc-mode.msg"     # solo-ng-mode.sh: why it didn't switch
 CONF = "/opt/solo-openipc/etc/openipc.conf"
 CMD = ["sh", "/opt/solo-openipc/solo-ng-mode.sh", "ng"]
-START_TEXT = {"solo": "Stock SoloLink", "solo_ng": "WFB-NG: pairing Solo",
+START_TEXT = {"solo": "Stock SoloLink",
               "camera": "Starting OpenIPC 5G", "ask": ""}
 START_AT_UPTIME_S = 40  # show the power-on mode once the stm32 screen is past its boot picture
 START_SHOW_S = 15.0
-CHOICE_NAMES = {"solo": "Stock SoloLink", "solo_ng": "WFB-NG 2.4 GHz",
-                "camera": "OpenIPC 5 GHz", "ask": "Ask at bootup"}
-BANNER_EVERY_S = 2.0    # rewrite the HDMI band this often (cheap; it is cached)
-BANNER_MSG_S = 120.0    # a message stays in the HDMI band this long
 
 # The same messages as full-screen pages: top-bar text -> (title, body lines).
 # Anything else (solo-ng-mode.sh's reasons) becomes "Can't switch" + the text.
-AB_HINT = "~WFB-NG: hold A + B for 3 s"
+AB_HINT = "~Camera: Vehicle on 10.1.1.1"
 PAGES = {
     "Stock SoloLink": ("Stock |SoloLink", ["{Controller is in stock mode", "",
-                                           "Use the Solo app as usual", AB_HINT]),
-    "WFB-NG: pairing Solo": ("Starting |WFB-NG", ["{Solo over WFB-NG, 2.4 GHz", "",
-                                                  "Pairing with the Solo first,",
-                                                  "then both switch to WFB-NG"]),
+                                           "Use the Solo app as usual"]),
     "Starting OpenIPC 5G": ("Starting |OpenIPC", ["{OpenIPC camera, 5.8 GHz", "",
                                                   "Video on the HDMI screen shortly"]),
     "Menu: WFB-NG only": ("Menu |not here", ["{The settings menu (hold Preset 1)",
-                                             "{works in WFB-NG mode only", "", AB_HINT]),
-    "Switching to WFB-NG": ("Switching to |WFB-NG", ["{Solo over WFB-NG, 2.4 GHz", "",
+                                             "{works in OpenIPC camera mode only", "", AB_HINT]),
+    "Switching to WFB-NG": ("Switching to |OpenIPC", ["{OpenIPC camera, 5.8 GHz", "",
                                                      "Stock Wi-Fi stops now"]),
 }
 PAGE_WIDTH = 34         # characters that fit a body line, about
@@ -147,57 +146,12 @@ class Screen(object):
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.mav = rb.MavV1Writer(1, 1)
         self.seq = 0
-        self.last_msg, self.last_msg_t = "", 0.0
         self.page = screen_page.Page() if screen_page.supported() else None
         self.page_body = None   # (title, lines) while a page is up
         log("screen: %s" % ("text page" if self.page else "top bar (stock STM32 firmware)"))
-        # Optional HDMI band (STOCK_HDMI_BANNER=1). Off by default: the controller
-        # screen does show the messages when the fake vehicle is steady (Jon's test,
-        # 2026-12-08), and he prefers it there.
-        self.banner = None
-        self.next_banner = 0.0
-        if conf_value("STOCK_HDMI_BANNER", "0") == "1":
-            try:
-                import hdmi_banner
-                self.banner = hdmi_banner.Banner()
-            except Exception, e:
-                log("no HDMI banner: %s" % e)
-
-    def hdmi(self, now, force=False):
-        """Mode and the last message at the bottom of the HDMI splash (stock mode only)."""
-        if self.banner is None or (now < self.next_banner and not force):
-            return
-        self.next_banner = now + BANNER_EVERY_S
-        import osd
-        if solo_paired():
-            # the stock video from the Solo may use the HDMI output now: hands off
-            if self.banner.rows is not None:
-                try:
-                    self.banner.clear()
-                except Exception, e:
-                    log("HDMI banner: %s" % e)
-            return
-        line1 = "Mode: Stock SoloLink - no Solo paired"
-        procs = cmdlines()
-        if any("boot_ask.py" in c for c in procs):
-            line1 = "Choose: A = OpenIPC 5GHz, B = WFB-NG 2.4GHz"
-            line2, colour = "Pause = Stock SoloLink (also after 30 s)", osd.AMBER
-        elif any("ng-boot" in c for c in procs):
-            line2, colour = "WFB-NG 2.4 GHz: waiting for the Solo to pair", osd.AMBER
-        elif self.last_msg and now - self.last_msg_t < BANNER_MSG_S:
-            line2, colour = self.last_msg, osd.AMBER
-        else:
-            choice = CHOICE_NAMES.get(conf_value("VEHICLE", "solo"), "?")
-            line2, colour = "At power-on: %s   (change: 10.1.1.1)" % choice, osd.DIM
-        try:
-            self.banner.draw([(line1, osd.WHITE), (line2, colour)], force)
-        except Exception, e:
-            log("HDMI banner: %s" % e)
-            self.banner = None
 
     def show(self, text, secs, now):
         log("screen: %s" % text)
-        self.last_msg, self.last_msg_t = text, now
         self.text, self.until, self.next_tx = text[:20], now + secs, 0.0
         if self.page is not None:
             self.page_body = PAGES.get(text) or ("Can't |switch", ["}" + l for l in wrap(text)])
@@ -352,8 +306,43 @@ class StockZoom(object):
                 self.port = None
 
 
+class StockHelper(object):
+    """A bin/ script that runs while in stock mode with a Solo paired. It first starts once
+    the A / B question at power-on is answered (boot.sh's ASKING file), so the question shows
+    only the boot picture. Once running it stays up through short link drops.
+      stock_menu.py  HDMI OSD + settings menu (OSD=1 or MENU=1)
+      sprop_fill.py  starts the stock HDMI video when the Solo sends no sprop"""
+
+    def __init__(self, name, wanted=lambda: True):
+        self.name, self.wanted = name, wanted
+        self.argv = ["python", "/opt/solo-openipc/bin/%s.py" % name]
+        self.p = None
+        self.next = 0.0
+
+    def tick(self, now, stock):
+        if self.p is not None and self.p.poll() is not None:
+            log("%s.py exited %d" % (self.name, self.p.returncode))
+            self.p = None
+        if not stock:
+            if self.p is not None:
+                self.p.terminate()
+                self.p.wait()
+                self.p = None
+                log("%s.py stopped (Solo-NG)" % self.name)
+            return
+        if self.p is None and now >= self.next and solo_paired() and not os.path.exists(ASKING) and \
+                self.wanted():
+            self.next = now + 10.0
+            out = open("/log/solo-openipc/%s.log" % self.name, "a")
+            self.p = subprocess.Popen(self.argv, stdout=out, stderr=out, close_fds=True)
+            out.close()
+            log("%s.py started" % self.name)
+
+
 def main():
     sock = None
+    helpers = [StockHelper("stock_menu", lambda: conf_value("OSD", "1") == "1" or conf_value("MENU", "1") == "1"),
+               StockHelper("sprop_fill")]
     zoom = StockZoom()
     buf = ""
     held = {}
@@ -370,6 +359,8 @@ def main():
         if child is not None and child.poll() is not None:
             log("solo-ng-mode.sh ng exited %d" % child.returncode)
             child = None
+        for h in helpers:
+            h.tick(now, not os.path.exists(MODE_FLAG))
         if os.path.exists(MODE_FLAG):
             if sock:
                 sock.close()
@@ -378,10 +369,8 @@ def main():
             zoom.stop()
             # stop re-sending; a page up now ("Switching to WFB-NG") stays until the
             # firmware's 20 s timeout, then rc_bridge's screen shows
-            screen.text = screen.last_msg = ""
+            screen.text = ""
             screen.page_body = None
-            if screen.banner is not None:
-                screen.banner.rows = None   # video / OSD own the HDMI output now
             time.sleep(1)
             continue
         if mtime(MSG_FILE) > msg_seen:
@@ -391,7 +380,6 @@ def main():
             except IOError:
                 pass
         screen.tick(sock, now)
-        screen.hdmi(now)
         zoom.tick(now)
         if sock is None:
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -433,15 +421,19 @@ def main():
                     preset2_down = False
             # Long hold of Preset 1 = the HDMI menu (a click is the gimbal preset);
             # with Preset 2 held too it's the settings-mode combo instead.
-            if bid == PRESET1 and ev == EV_HELD and not preset2_down and not solo_paired():
+            if bid == PRESET1 and ev == EV_HELD and not preset2_down and not solo_paired() and \
+                    conf_value("MENU", "1") != "1":
                 screen.show("Menu: WFB-NG only", 8.0, uptime())
             if bid in (A, B) and ev == EV_HELD:
                 now = uptime()
                 held[bid] = now
                 if A in held and B in held and abs(held[A] - held[B]) <= PAIR_S:
                     held.clear()
-                    if child is None:
-                        log("A + B held: switching to Solo-NG")
+                    if conf_value("VEHICLE", "solo") != "camera" or solo_paired():
+                        log("A + B held: stock pairing gesture only (VEHICLE=%s, Solo paired: %s)"
+                            % (conf_value("VEHICLE", "solo"), solo_paired()))
+                    elif child is None:
+                        log("A + B held: switching to camera mode")
                         screen.show("Switching to WFB-NG", 15.0, now)
                         devnull = open(os.devnull, "w")
                         child = subprocess.Popen(CMD, stdout=devnull, stderr=devnull,

@@ -6,7 +6,7 @@ the controller runs 3DR 0.6.12, whose sololink_config ignores --reset and delete
 so we arm UPDATE + RESETSETTINGS directly (the same flags SoloWebUtility2's controller updater uses).
 """
 import os, sys, tempfile, time
-sys.path.insert(0, r"%USERPROFILE%\Documents\SoloRevert")
+sys.path.insert(0, r"C:\Users\User\Documents\SoloRevert")
 import solo_core as sc
 
 p = sc.firmware_paths()

@@ -8,13 +8,14 @@
 #   -Defaults   don't copy the settings in config\local\openipc.conf (the package's defaults)
 #   -NoKeys     don't copy the radio keys in config\keys\ (gs.key, drone.key)
 #   -Vehicle    solo or camera: for a controller without settings or keys yet (see install.sh)
-#   -Splash     Solo-NG picture on HDMI while booting
+#   -NoSplash   keep the stock 3DR boot pictures on HDMI (the Solo-NG one is the default;
+#               -Splash is still accepted and changes nothing)
 #
 # Build the package first: python scripts\host\make-package.py. The controller must accept
 # this PC's ~\.ssh\artoo_rsa key. Each controller's host key is kept in its own file
 # (scripts\host\known_hosts_SSID), because they all use 10.1.1.1.
 param([Parameter(Mandatory = $true)][string]$Ssid, [switch]$Check, [switch]$Defaults,
-      [switch]$NoKeys, [switch]$Splash, [ValidateSet('', 'solo', 'camera')][string]$Vehicle = '')
+      [switch]$NoKeys, [switch]$Splash, [switch]$NoSplash, [ValidateSet('', 'solo', 'camera')][string]$Vehicle = '')
 function Stop-Here($m) { Write-Host "STOP: $m" -ForegroundColor Red; exit 1 }
 if ($Ssid -notmatch '^SoloLink_[A-Za-z0-9_-]+$') { Stop-Here "the Wi-Fi name looks wrong: $Ssid" }
 $pkg = Get-ChildItem build\out\package\solo-ng-controller-*.tar.gz -ErrorAction SilentlyContinue |
@@ -47,7 +48,7 @@ if (-not $NoKeys) {
         if (Test-Path "config\keys\$($k[0])") { $files[$k[0]] = "config\keys\$($k[0])"; $args2 += "$($k[1]) $d/$($k[0])" }
     }
 }
-if ($Splash) { $args2 += '--splash' }
+if ($NoSplash) { $args2 += '--no-splash' }
 if ($Vehicle) { $args2 += "--vehicle $Vehicle" }
 if ($Check) { $args2 += '--check' }
 $ok = $true

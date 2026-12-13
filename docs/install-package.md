@@ -1,12 +1,13 @@
 # Install package for the controller
 
 One package turns a stock 3DR Solo controller on **Open Solo 4.0.0** into one that also does WFB-NG. It still starts as a
-normal Solo controller; hold **A + B** for 3 s to switch. It works with the stock 2.4 GHz card (Solo mode, WFB-NG 2.4 GHz)
-and the WLE200NX (those plus OpenIPC 5 GHz).
+normal Solo controller. With the stock 2.4 GHz card it is a Solo controller only; with the dual-band WLE200NX it is a
+Solo controller on 2.4 GHz or a WFB-NG ground station (video, sticks, telemetry) for an OpenIPC camera on 5 GHz. The
+power-on choice picks which (`vehicle-choice.md`). WFB-NG 2.4 GHz with the Solo was removed on 2026-12-13.
 
 ## For everyone: Solo-NG-Setup.exe
 
-One Windows file (124 MB, no installation, no internet needed while it runs). Open it, click **Install**, done. It joins the
+One Windows file (192 MB, no installation, no internet needed while it runs). Open it, click **Install**, done. It joins the
 controller's Wi-Fi, finds the Solo, puts Open Solo 4.0.0 on first if something older runs, installs both halves, restarts both
 and checks that they come back. With Open Solo 4 already on both there is not a single question. Otherwise it asks only:
 
@@ -36,12 +37,12 @@ taken byte for byte out of the published Windows exe (`scripts/host/extract-payl
 
 | | Mac | Android |
 |---|---|---|
-| File | `Solo-NG-Setup-Mac.zip` (134 MB, Apple chip and Intel) | `Solo-NG-Setup.apk` (128 MB, Android 7 or newer, ARM 64-bit) |
+| File | `Solo-NG-Setup-Mac.zip` (202 MB, Apple chip and Intel) | `Solo-NG-Setup.apk` (213 MB, Android 7 or newer) |
 | Window | `setup_app.py`, built by `scripts/host/make-setup-mac.py` | `android/` (Java screen, Python inside through Chaquopy) |
 | Wi-Fi | macOS hides Wi-Fi names: the owner joins `SoloLink_...` the first time | the phone shows its own "Connect to device" box |
-| Signing | not signed or notarized by Apple | signed by the maintainer; the key is not in this repo |
+| Signing | not signed or notarized by Apple yet | on the PC with `config/keys/android/solo-ng.jks` (not in git, back it up) |
 
-- **Build and test:** `.github/workflows/installers.yml`, or by hand as in the README. The workflow runs each finished app against
+- **Build and test:** `.github/workflows/installers.yml` (push to the branch). It runs each finished app against
   `scripts/host/fake-devices.py`, a pretend controller and Solo behind real SSH servers. It publishes nothing.
 - **Covered by the tests:** both devices already on Open Solo 4, on an Apple chip Mac, an Intel Mac and an Android 14 emulator.
 - **Not tested:** joining the real Wi-Fi, an Open Solo update, real devices, a real phone.
@@ -59,14 +60,14 @@ It skips whatever is already done and can be run again after a problem. `-Check`
 3. Installs Open Solo 4.0.0 where something older runs. With an older Solo, **Solo Web Utility's Full Install** updates the
    Solo, its Cube and the controller together: the script starts the utility's installer, opens its page, and waits until
    both are back. A controller alone, or with an up-to-date Solo, is updated by the script itself.
-4. Installs the package on the controller, and with a Solo its other half there (`package/solo/`), with the same channel,
-   link id, FEC and radio key.
+4. Installs the package on the controller. Nothing is installed on the Solo; a part that an older version put there is
+   removed (`uninstall-air.sh`).
 
 | | With a Solo | Controller + OpenIPC camera |
 |---|---|---|
-| Starts as | normal Solo controller, A + B switches | camera mode (5.8 GHz, `CAMERA_CHANNEL`) |
+| Starts as | normal Solo controller | camera mode (5.8 GHz, `CAMERA_CHANNEL`) |
 | Wi-Fi card | stock or WLE200NX | **WLE200NX needed**; with the stock card it stays in Solo mode until the card is fitted |
-| Radio key, first time | a new private pair, made on the controller | OpenIPC's public default, which cameras come with: make your own pair later |
+| Radio key, first time | OpenIPC's public default, which cameras come with: make your own pair later | the same |
 
 Existing settings and keys are never replaced by these defaults.
 
@@ -95,7 +96,7 @@ Single steps: `add-controller-key.ps1`, `install-controller.ps1` (both take `-Ss
   `config\local\openipc.conf` (both outside git). An update keeps the keys and settings on the controller, except that
   `config\local\openipc.conf` wins if it exists (`-Defaults` leaves it out).
 - **Changes outside `/opt/solo-openipc`:** one line in `/etc/rc.local` (backup `rc.local.solo-openipc.bak`); `/etc/inittab`
-  only if an older ground-station install had changed it. With `-Splash` also the HDMI boot picture.
+  only if an older ground-station install had changed it. Also the HDMI boot pictures (`/usr/bin/psplash`, `/3dr.fb.gz`, backups `*.bak`) unless `-NoSplash`.
   `/etc/hostapd.conf` only if the card needs it (next point). Uninstalling restores them.
 - **Swapping the Wi-Fi card:** no reinstall. `wifi-card.sh` runs at every start and compares what `/etc/hostapd.conf` asks for
   (`ht_capab`) with what the card reports. The WLE200NX has no LDPC and no SHORT-GI-20, so the stock hostapd refuses to start
@@ -105,10 +106,10 @@ Single steps: `add-controller-key.ps1`, `install-controller.ps1` (both take `-Ss
 - **Uninstalling with the WLE200NX fitted** leaves the corrected Wi-Fi settings in place, or the controller would have no Wi-Fi.
   Put the backup back before fitting the stock card if you want its full speed; it also works without.
 - **Backups:** an earlier `/opt/solo-openipc` is saved in `/log/solo-openipc-backup/` before an update or removal.
-- **Controller screen:** the STM32 firmware is not flashed. Without 4.0.0-ng2 messages show in the top bar only. To flash it:
-  `sh /opt/solo-openipc/flash-artoo.sh ng2`, undo `... stock`.
+- **Controller screen:** the STM32 firmware is not flashed. Without 4.0.0-ng3 messages show in the top bar only. To flash it:
+  `sh /opt/solo-openipc/flash-artoo.sh ng3`, undo `... stock`.
 - Tests without a controller: `python scripts\host\test-setup-controller.py` and, in WSL,
-  `sh scripts/host/test-update-opensolo.sh` and (as root) `sh scripts/host/test-solo-package.sh PACKAGE`.
+  `sh scripts/host/test-update-opensolo.sh`.
 - Test: `scripts/target/test-package.sh` installs, updates and removes the package in a throwaway folder on a controller.
 - Built files that are not in git (`hdmi_osd`, `dvr_rec`, `wfb_tun`, `tun.ko`, splash, stock STM32 firmware) are expected in
   `build\out\controller\`; they were copied from the working controller on 2026-12-10.

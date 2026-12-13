@@ -9,10 +9,6 @@
 #
 # Writes only /opt/solo-openipc/etc/openipc.conf (backup openipc.conf.bak-web)
 # and the key files in /opt/solo-openipc/keys (old ones moved to keys/old-<time>/).
-# In Solo (stock) mode the page also reaches the paired Solo's bin/air_ctl.py over
-# the SoloLink Wi-Fi: it shows the Solo's settings and temperature, and copies the
-# channel, bandwidth, link_id and drone.key to it (Solo-only video settings too),
-# so the next A + B switch finds a matching link. See docs/solo-ng-switch.md.
 # Every value is checked against a whitelist before it is written. Changes take
 # effect by restarting the Solo-NG scripts, never stock services.
 #
@@ -22,7 +18,6 @@
 
 import BaseHTTPServer
 import SocketServer
-import base64
 import hashlib
 import json
 import os
@@ -46,12 +41,13 @@ CAMERA_FLAG = "/var/run/solo-openipc-camera"  # Solo-NG with an OpenIPC camera, 
 CAMERA_FW = "/log/solo-openipc/camera-fw/openipc.ssc30kq-nor-wfbng.tgz"
 CAMERA_FLASH_FLAG = "/var/run/solo-openipc-flash-camera"
 # VEHICLE in openipc.conf (docs/vehicle-choice.md): how the controller starts at power-on.
-#   solo = Stock SoloLink, solo_ng = WFB-NG 2.4 GHz with the Solo, camera = OpenIPC 5 GHz,
-#   ask = choose on the controller screen (bin/boot_ask.py)
-VEHICLES = ["solo", "solo_ng", "camera", "ask"]
+#   solo = Stock SoloLink, camera = OpenIPC 5 GHz (WFB-NG, needs the WLE200NX),
+#   ask = choose on the controller screen (bin/boot_ask.py). An old saved solo_ng
+#   (WFB-NG with the Solo, deleted 2026-12-13) reads as solo.
+VEHICLES = ["solo", "camera", "ask"]
 PORT = 8080
 
-# 2.4 GHz for the stock cards (both sides on the same channel), 5 GHz for the WLE200NX.
+# Channels the page accepts (the camera uses 5 GHz: the WLE200NX).
 CHANNELS = [str(c) for c in range(1, 14)] + ["36", "40", "44", "48", "149", "153", "157",
                                               "161", "165"]
 RC_SOURCES = ["roll", "pitch", "throttle", "yaw", "mode", "tilt", "paddle", "pause",
@@ -80,11 +76,13 @@ OSD_CHOICES = {
     "OSD_UNITS": ["metric", "imperial"],
     "OSD_DIST_UNIT": ["", "m", "ft"],
     "OSD_SPEED_UNIT": ["", "kmh", "ms", "mph", "kn"],
-    "OSD_TEMP_UNIT": ["", "c", "f"],
     "OSD_TEXT_SIZE": ["s", "m", "l"],
     "OSD_BG": ["none", "dark", "grey", "blue"],
 }
 TEXT_RE = re.compile(r"^[A-Za-z0-9 .:_+-]{0,20}$")
+LABEL_RE = re.compile(r"^[A-Za-z0-9 .:_+-]{0,19}$")
+MENU_BUTTONS = ["preset1", "preset2", "camera"]
+FWD_RE = re.compile(r"^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}):(\d{1,5})$")
 
 
 def same(a, b):
@@ -231,12 +229,25 @@ def validate(d):
             out[k] = v
         elif k == "IDLE_SLEEP_MIN":
             out[k] = str(as_int(v, 0, 240, k))
-        elif k == "BOOT_VIDEO":
-            out[k] = choice(v, ["0", "1", "auto"], k)
+        elif k in ("BUTTON_LABEL_A", "BUTTON_LABEL_B"):
+            v = str(v).strip()
+            if not LABEL_RE.match(v):
+                raise Bad("%s: up to 19 letters, digits, space . : _ + -" % k)
+            out[k] = v
+        elif k == "MENU_BUTTON":
+            out[k] = choice(v, MENU_BUTTONS, k)
+        elif k == "MAV_GCS_FWD":
+            parts = str(v).replace(",", " ").split()
+            if len(parts) > 4:
+                raise Bad("MAV_GCS_FWD: at most 4 addresses")
+            for hp in parts:
+                m = FWD_RE.match(hp)
+                if not m or not 1 <= int(m.group(2)) <= 65535 or \
+                        any(int(x) > 255 for x in m.group(1).split(".")):
+                    raise Bad("MAV_GCS_FWD: %s is not an address like 192.168.1.20:14550" % hp)
+            out[k] = " ".join(parts)
         elif k == "VEHICLE":
             out[k] = choice(v, VEHICLES, k)
-        elif k == "FEC_ADAPT":
-            out[k] = choice(v, ["0", "1"], k)
         elif k in OSD_CHOICES:
             out[k] = choice(v, OSD_CHOICES[k], k)
         elif k == "OSD_BG_OPACITY":
@@ -302,8 +313,11 @@ def settings_view(cfg):
         "IDLE_TEXT": cfg.get("IDLE_TEXT", "Solo-NG GS"),
         "IDLE_SLEEP_MIN": cfg.get("IDLE_SLEEP_MIN", "10"),
         "DVR_AUTO_ARM": cfg.get("DVR_AUTO_ARM", "0"),
-        "BOOT_VIDEO": cfg.get("BOOT_VIDEO", "0"),
-        "VEHICLE": cfg.get("VEHICLE", "solo"),
+        "BUTTON_LABEL_A": cfg.get("BUTTON_LABEL_A", ""),
+        "BUTTON_LABEL_B": cfg.get("BUTTON_LABEL_B", ""),
+        "MENU_BUTTON": cfg.get("MENU_BUTTON", "preset1") if cfg.get("MENU_BUTTON") in MENU_BUTTONS else "preset1",
+        "MAV_GCS_FWD": cfg.get("MAV_GCS_FWD", ""),
+        "VEHICLE": cfg.get("VEHICLE", "solo") if cfg.get("VEHICLE") in VEHICLES else "solo",
         "CAMERA_CHANNEL": cfg.get("CAMERA_CHANNEL", "161"),
         "OSD": cfg.get("OSD", "1"),
         "OSD_STYLE": cfg.get("OSD_STYLE", "panels"),
@@ -311,7 +325,6 @@ def settings_view(cfg):
         "OSD_UNITS": cfg.get("OSD_UNITS", "metric"),
         "OSD_DIST_UNIT": cfg.get("OSD_DIST_UNIT", ""),
         "OSD_SPEED_UNIT": cfg.get("OSD_SPEED_UNIT", ""),
-        "OSD_TEMP_UNIT": cfg.get("OSD_TEMP_UNIT", ""),
         "OSD_TEXT_SIZE": cfg.get("OSD_TEXT_SIZE", "m"),
         "OSD_BG": cfg.get("OSD_BG", "dark"),
         "OSD_BG_OPACITY": cfg.get("OSD_BG_OPACITY", "50"),
@@ -385,8 +398,7 @@ def status():
         "mode": "settings" if os.path.exists(SETTINGS_FLAG) else "normal",
         "solo_ng": os.path.exists(NG_FLAG),   # stock Solo mode when False
         "camera": os.path.exists(CAMERA_FLAG),  # Solo-NG with an OpenIPC camera
-        "vehicle": cfg.get("VEHICLE", "solo"),
-        "boot_mode": cfg.get("BOOT_MODE", "ng"),
+        "vehicle": cfg.get("VEHICLE", "solo") if cfg.get("VEHICLE") in VEHICLES else "solo",
         "video_running": os.path.exists(VIDEO_RUN),
         "card_5ghz": card_has_5ghz(),
         "card_channel_ok": card_can_tune(cfg.get("CHANNEL", "161")),
@@ -470,144 +482,6 @@ def vehicle_armed():
 
 
 ARMED_MSG = "vehicle is armed: the stick link can't be paused. Disarm first."
-
-
-# ------------------------------------------------------------------ the Solo (air side)
-#
-# In stock mode the paired Solo is on the SoloLink Wi-Fi, and its bin/air_ctl.py
-# answers UDP SOLO_CTL_PORT from 10.1.1.1 only. These settings must be the same on
-# both sides, or the next A + B switch finds no link:
-LINK_KEYS = ["CHANNEL", "BANDWIDTH", "LINK_ID"]
-# Solo-only settings the page can change (checked again on the Solo):
-SOLO_KEYS = {
-    "INJECT_RATE": lambda v: "" if str(v) == "" else choice(v, ["6", "9", "12", "18", "24", "36", "48", "54"], "Solo injection rate"),
-    "TXPOWER_MBM": lambda v: "" if str(v) == "" else str(as_int(v, 0, 3000, "Solo TX power")),
-    "VIDEO": lambda v: choice(v, ["0", "1"], "Solo video"),
-    "VIDEO_BITRATE": lambda v: str(as_int(v, 500000, 12000000, "Solo video bitrate")),
-    "VIDEO_GOP": lambda v: str(as_int(v, 5, 120, "Solo keyframe interval")),
-    "VIDEO_FEC_K": lambda v: str(as_int(v, 1, 32, "Solo video FEC k")),
-    "VIDEO_FEC_N": lambda v: str(as_int(v, 1, 32, "Solo video FEC n")),
-}
-
-
-# Latency <-> range slider (Solo air side, stock 2.4 GHz cards). One step sets the
-# Solo's injection rate, video bitrate, starting FEC and wfb_tx input buffer, and
-# the controller's adaptive FEC range (rc_bridge.py FEC_LEVELS / FEC_START, whose
-# start must equal the Solo's k/n). The RC/telemetry uplink is not touched: it
-# always stays on its most robust settings. Bench 2026-12-04 (docs/video-latency.md):
-# step 3 measured 190-260 ms glass to glass with a solid picture.
-LINK_PROFILES = [
-    ("Lowest latency", "36", 3000000, "8/9 8/10 8/12", "8/10", 262144),
-    ("Low latency", "24", 3000000, "8/9 8/10 8/12 8/14", "8/10", 524288),
-    ("Balanced", "24", 2500000, "8/9 8/10 8/12 8/14", "8/12", 1048576),
-    ("Long range", "12", 2000000, "8/10 8/12 8/14 8/16", "8/12", 1048576),
-    ("Longest range", "6", 1200000, "8/12 8/14 8/16", "8/14", 1048576),
-]
-PROFILE_SOLO_KEYS = ["INJECT_RATE", "VIDEO_BITRATE", "VIDEO_FEC_K", "VIDEO_FEC_N", "VIDEO_TX_RCVBUF"]
-
-
-def link_profile(i):
-    """(name, controller changes, Solo changes) for step i (1-based)."""
-    name, rate, br, levels, start, rcvbuf = LINK_PROFILES[i - 1]
-    k, n = start.split("/")
-    ctrl = {"LINK_PROFILE": str(i), "FEC_LEVELS": levels, "FEC_START": start}
-    solo = {"INJECT_RATE": rate, "VIDEO_BITRATE": str(br), "VIDEO_FEC_K": k, "VIDEO_FEC_N": n,
-            "VIDEO_TX_RCVBUF": str(rcvbuf)}
-    return name, ctrl, solo
-
-
-def link_profiles_view():
-    cur = read_conf().get("LINK_PROFILE", "")
-    steps = []
-    for i in range(1, len(LINK_PROFILES) + 1):
-        name, ctrl, solo = link_profile(i)
-        steps.append({"step": i, "name": name, "inject_mbps": solo["INJECT_RATE"],
-                      "bitrate_kbps": int(solo["VIDEO_BITRATE"]) // 1000,
-                      "fec_levels": ctrl["FEC_LEVELS"], "fec_start": ctrl["FEC_START"],
-                      "buffer_kb": int(solo["VIDEO_TX_RCVBUF"]) // 1024})
-    return {"current": int(cur) if cur.isdigit() else None, "steps": steps}
-
-
-def solo_ip():
-    try:
-        ip = open("/var/run/solo.ip").read().strip()
-    except IOError:
-        return None
-    return ip if ip and ip != "127.0.0.1" else None
-
-
-def solo_ask(msg, tries=3, timeout=1.0):
-    """Send one request to the Solo's air_ctl.py; returns the answer after "SOLO-NG " or None."""
-    ip = solo_ip()
-    if not ip or os.path.exists(VIDEO_RUN):
-        return None
-    port = int(read_conf().get("SOLO_CTL_PORT", "5710") or 5710)
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.settimeout(timeout)
-    try:
-        for i in range(tries):
-            try:
-                s.sendto(msg, (ip, port))
-                while True:
-                    d, a = s.recvfrom(4096)
-                    if a[0] == ip and d.startswith("SOLO-NG "):
-                        return d[8:]
-            except socket.timeout:
-                continue
-            except socket.error:
-                return None
-    finally:
-        s.close()
-    return None
-
-
-def drone_key():
-    p = os.path.join(KEYDIR, "drone.key")
-    try:
-        return open(p, "rb").read()
-    except IOError:
-        return None
-
-
-def solo_view():
-    """The Solo's settings and whether its link settings match ours."""
-    ans = solo_ask("SOLO-NG get")
-    if not ans or not ans.startswith("conf "):
-        why = "no Solo paired" if not solo_ip() else (
-            "only reachable in Solo (stock) mode" if os.path.exists(VIDEO_RUN) else "not answering")
-        return {"reachable": False, "why": why}
-    try:
-        s = json.loads(ans[5:])
-    except ValueError:
-        return {"reachable": False, "why": "bad answer"}
-    cfg = read_conf()
-    conf = s.get("conf", {})
-    match = dict((k, str(conf.get(k, "")) == cfg.get(k, "")) for k in LINK_KEYS)
-    dk = drone_key()
-    match["KEY"] = (hashlib.md5(dk).hexdigest() == s.get("key_md5")) if dk else None
-    s.update({"reachable": True, "match": match,
-              "in_sync": all(match[k] for k in LINK_KEYS) and match["KEY"] is not False})
-    return s
-
-
-def solo_push(extra=None, key=True):
-    """Copy our link settings (plus extra Solo-only ones) and drone.key to the Solo.
-    Returns (ok, text)."""
-    cfg = read_conf()
-    changes = dict((k, cfg.get(k, "")) for k in LINK_KEYS)
-    changes.update(extra or {})
-    ans = solo_ask("SOLO-NG set " + json.dumps(changes))
-    if ans is None:
-        return False, "Solo not reachable (it is only reachable in Solo mode, paired)"
-    if ans != "set ok":
-        return False, "Solo: " + ans
-    dk = drone_key()
-    if key and dk:
-        ans = solo_ask("SOLO-NG key " + base64.b64encode(dk))
-        if ans is None or not ans.startswith("key ok"):
-            return False, "Solo settings copied, but drone.key failed: %s" % (ans or "no answer")
-        return True, "Solo updated (settings and drone.key)"
-    return True, "Solo updated" + ("" if dk else " (no drone.key on the controller to copy)")
 
 
 def run_bg(args):
@@ -710,12 +584,6 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
         elif path == "/api/settings":
             if self.pin_ok():
                 self.reply(200, settings_view(read_conf()))
-        elif path == "/api/solo":
-            if self.pin_ok():
-                self.reply(200, solo_view())
-        elif path == "/api/link_profile":
-            if self.pin_ok():
-                self.reply(200, link_profiles_view())
         elif path == "/api/dvr":
             if self.pin_ok():
                 self.reply(200, dvr_list())
@@ -767,49 +635,9 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
         try:
             if path == "/api/settings":
                 changes = validate(json.loads(self.body()))
-                before = read_conf()
                 write_conf(changes)
                 log("saved %s" % ", ".join(sorted(changes)))
-                res = {"ok": True, "saved": sorted(changes)}
-                # Link settings changed: copy them to the Solo now, if it is reachable.
-                if any(changes.get(k, before.get(k, "")) != before.get(k, "") for k in LINK_KEYS) \
-                        and solo_ip():
-                    ok, txt = solo_push(key=False)
-                    res["solo"] = txt
-                    log("solo sync after save: %s" % txt)
-                self.reply(200, res)
-            elif path == "/api/solo/sync":
-                d = json.loads(self.body() or "{}")
-                extra = {}
-                for k, v in (d.get("settings") or {}).items():
-                    k = str(k)
-                    if k not in SOLO_KEYS:
-                        raise Bad("unknown Solo setting %s" % k)
-                    extra[k] = SOLO_KEYS[k](v)
-                if "VIDEO_FEC_K" in extra and "VIDEO_FEC_N" in extra \
-                        and int(extra["VIDEO_FEC_K"]) > int(extra["VIDEO_FEC_N"]):
-                    raise Bad("Solo video FEC: k must not be larger than n")
-                ok, txt = solo_push(extra)
-                log("solo sync: %s" % txt)
-                if ok and any(k in extra for k in PROFILE_SOLO_KEYS):
-                    write_conf({"LINK_PROFILE": ""})   # hand-set: the slider shows "custom"
-                self.reply(200 if ok else 502, {"ok": ok, "solo": txt} if ok else {"error": txt})
-            elif path == "/api/link_profile":
-                d = json.loads(self.body() or "{}")
-                i = as_int(d.get("profile"), 1, len(LINK_PROFILES), "profile")
-                if vehicle_armed():
-                    self.reply(409, {"error": ARMED_MSG})
-                    return
-                name, ctrl, solo = link_profile(i)
-                # The Solo first: if it can't take the step, change nothing here, so
-                # FEC_START keeps matching the Solo's k/n.
-                ok, txt = solo_push(solo, key=False)
-                log("link profile %d (%s): %s" % (i, name, txt))
-                if not ok:
-                    self.reply(502, {"error": txt})
-                    return
-                write_conf(ctrl)
-                self.reply(200, {"ok": True, "profile": i, "name": name, "solo": txt})
+                self.reply(200, {"ok": True, "saved": sorted(changes)})
             elif path == "/api/vehicle":
                 # Save VEHICLE (applies at boot); with "now", also switch this session:
                 # stock -> camera mode, or camera mode -> stock (never while armed).
@@ -824,9 +652,7 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
                     in_ng = os.path.exists(NG_FLAG)
                     in_cam = os.path.exists(CAMERA_FLAG)
                     cam_ch = cfg.get("CAMERA_CHANNEL", cfg.get("CHANNEL", "161"))
-                    if cfg.get("BOOT_MODE", "ng") != "stock":
-                        res["switch"] = "dedicated Solo-NG (BOOT_MODE=ng): applies at the next boot"
-                    elif want == "ask":
+                    if want == "ask":
                         res["switch"] = "the controller asks at the next power-on"
                     elif want == "camera" and not in_ng:
                         if not card_can_tune(cam_ch):
@@ -835,24 +661,12 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
                             return
                         run_bg(["sh", BASE + "/solo-ng-mode.sh", "camera"])
                         res["switch"] = "switching to camera mode"
-                    elif want == "solo_ng" and not in_ng:
-                        if not card_can_tune(cfg.get("CHANNEL", "161")):
-                            self.reply(409, {"error": "saved, but the Wi-Fi card can't use channel %s"
-                                             % cfg.get("CHANNEL", "")})
-                            return
-                        # the same as A + B: asks the Solo (it must be paired and on)
-                        run_bg(["sh", BASE + "/solo-ng-mode.sh", "ng"])
-                        res["switch"] = "asking the Solo to switch to WFB-NG 2.4 GHz"
                     elif want == "solo" and in_cam:
                         if vehicle_armed():
                             self.reply(409, {"error": ARMED_MSG})
                             return
                         run_bg(["sh", BASE + "/solo-ng-mode.sh", "stock"])
                         res["switch"] = "switching to Solo (stock) mode"
-                    elif want in ("camera", "solo") and in_ng and not in_cam:
-                        res["switch"] = "in Solo-NG with a Solo: hold A + B to go back to stock first"
-                    elif want == "solo_ng" and in_cam:
-                        res["switch"] = "in camera mode: switch to Stock SoloLink first"
                     else:
                         res["switch"] = "already in that mode"
                     log("vehicle switch: %s" % res["switch"])
@@ -892,8 +706,8 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
                     raise Bad("mode must be settings or video")
                 if want == "video" and not os.path.exists(NG_FLAG) and not os.path.exists(SETTINGS_FLAG):
                     # Solo (stock) mode: video alone would drop this Wi-Fi without
-                    # moving the Solo over; switching is A + B (solo-ng-mode.sh).
-                    raise Bad("in Solo mode: hold A + B for 3 s to switch to Solo-NG")
+                    # moving anything over; camera mode is the Vehicle choice (or A + B).
+                    raise Bad("in Solo mode: choose OpenIPC 5 GHz under Vehicle to switch")
                 if want == "settings" and vehicle_armed():
                     self.reply(409, {"error": ARMED_MSG})
                     return
@@ -965,12 +779,7 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
                 if kg.returncode != 0:
                     raise Bad("wfb_keygen failed: %s" % out.strip())
                 log("new key pair, old keys in %s" % old)
-                res = {"ok": True, "old": old, "keys": key_info()}
-                if solo_ip():
-                    ok, txt = solo_push()
-                    res["solo"] = txt
-                    log("solo sync after new keys: %s" % txt)
-                self.reply(200, res)
+                self.reply(200, {"ok": True, "old": old, "keys": key_info()})
             elif path in ("/api/keys/gs.key", "/api/keys/drone.key"):
                 data = self.body(1024)
                 if len(data) != 64:
@@ -985,7 +794,7 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
                 os.rename(p + ".tmp", p)
                 if name == "gs.key":
                     # Our drone.key belonged to the old gs.key (a copy is in old/):
-                    # don't offer it or copy it to the Solo any more.
+                    # don't offer it any more.
                     try:
                         os.remove(os.path.join(KEYDIR, "drone.key"))
                     except OSError:

@@ -5,7 +5,6 @@ rem Builds bin/hdmi_osd in WSL (it draws the menu), copies menu.py, rc_bridge.py
 rem settings server (its whitelist is reused) and start-rc.sh / stop-rc.sh. Replaced
 rem files are kept as *.bak-menu. Missing MENU_* keys are appended to the device's
 rem openipc.conf. Then switch to Solo-NG again (or reboot) so the bridge and menu restart.
-rem The Solo half (settings over the radio link) is bin/mav_serial.py: scripts\host\deploy-solo.cmd.
 setlocal
 set SSH=ssh -F scripts/host/ssh_config artoo
 set T=target-root\opt\solo-openipc

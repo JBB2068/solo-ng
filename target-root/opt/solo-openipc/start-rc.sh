@@ -23,7 +23,7 @@
 BASE=/opt/solo-openipc
 . $BASE/etc/openipc.conf
 . $BASE/lib.sh
-# Bench overrides (test-rc-radio.sh uses a temporary mon0 and test keys).
+# Bench overrides (a temporary mon0 and test keys, for bench tests).
 WLAN_IF=${RC_WLAN_IF:-$WLAN_IF}
 KEY=${RC_KEY:-$KEY}
 
@@ -55,8 +55,33 @@ start_radio() {
     [ -r "$KEY" ] || { echo "missing key $KEY"; return 1; }
     iw dev $WLAN_IF info | grep -q "type monitor" || {
         echo "$WLAN_IF is not in monitor mode (run start-video.sh first)"; return 1; }
-    # -Q: kernel 3.10 has no PACKET_QDISC_BYPASS
-    $BASE/bin/wfb_tx -Q -K $KEY -i $LINK_ID -p $MAV_TX_RADIO_PORT -u $MAV_UPLINK_PORT \
+    # Short transmit queue. The controller only transmits the uplink (sticks,
+    # heartbeats, commands), but the stock queue holds 1000 packets: whenever the
+    # radio drains a little slower than the sticks arrive (busy channel, 1 Mbps
+    # injection), it fills and every stick packet waits seconds behind old ones.
+    # With a few packets wfb_tx gets ENOBUFS instead and the stale packet is dropped.
+    # Restored by stop-rc.sh.
+    UPLINK_TXQLEN=${UPLINK_TXQLEN-8}     # also on devices whose openipc.conf predates it
+    if [ "$UPLINK_TXQLEN" -gt 0 ] 2>/dev/null; then
+        q=/sys/class/net/$WLAN_IF/tx_queue_len
+        [ -s /var/run/solo-openipc-txqlen ] || cat $q > /var/run/solo-openipc-txqlen
+        echo $UPLINK_TXQLEN > $q && echo "$WLAN_IF tx queue $(cat /var/run/solo-openipc-txqlen) -> $UPLINK_TXQLEN packets"
+    fi
+    # Below that queue ath9k keeps up to 123 frames per access class in the card.
+    # Flight 2026-12-12: the uplink wfb_tx's sendmsg blocked up to 2.1 s for 35 s
+    # after takeoff (radio draining slower than the sticks), i.e. that whole
+    # chain was full. Cap the card's queues too; restored by stop-rc.sh.
+    UPLINK_HWQLEN=${UPLINK_HWQLEN-4}
+    ATH=$(ls -d /sys/kernel/debug/ieee80211/phy*/ath9k 2>/dev/null | head -n 1)
+    if [ "$UPLINK_HWQLEN" -gt 0 ] 2>/dev/null && [ -n "$ATH" ] && [ -w $ATH/qlen_be ]; then
+        [ -s /var/run/solo-openipc-hwqlen ] || \
+            echo "$ATH $(cat $ATH/qlen_bk) $(cat $ATH/qlen_be) $(cat $ATH/qlen_vi) $(cat $ATH/qlen_vo)" \
+                > /var/run/solo-openipc-hwqlen
+        for ac in bk be vi vo; do echo $UPLINK_HWQLEN > $ATH/qlen_$ac; done
+        echo "ath9k card queues -> $UPLINK_HWQLEN frames ($ATH)"
+    fi
+    # -Q: kernel 3.10 has no PACKET_QDISC_BYPASS. Above video / OSD / DVR priority.
+    nice -n ${RC_NICE_LEVEL:--10} $BASE/bin/wfb_tx -Q -K $KEY -i $LINK_ID -p $MAV_TX_RADIO_PORT -u $MAV_UPLINK_PORT \
         -k $MAV_FEC_K -n $MAV_FEC_N -M $MAV_MCS -B $MAV_BW -G long -l 1000 \
         $WLAN_IF >>$LOG_DIR/wfb_tx-mav.log 2>&1 &
     echo $! > /var/run/solo-openipc-wfb_tx-mav.pid
@@ -133,7 +158,7 @@ fi
 touch /var/run/solo-openipc-rc.run
 (
     while [ -e /var/run/solo-openipc-rc.run ]; do
-        python $BASE/bin/rc_bridge.py >>$LOG_DIR/rc_bridge.log 2>&1
+        nice -n ${RC_NICE_LEVEL:--10} python $BASE/bin/rc_bridge.py >>$LOG_DIR/rc_bridge.log 2>&1
         [ -e /var/run/solo-openipc-rc.run ] && { echo "rc_bridge exited, restarting"; sleep 1; }
     done
 ) &

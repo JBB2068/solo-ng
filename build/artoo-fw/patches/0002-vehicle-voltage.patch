@@ -40,7 +40,7 @@ diff -ru a/src/telemetry.h b/src/telemetry.h
      }
  
 +    bool battVoltageInitialized() const {
-+        return battMillivolts != 0xffff && battMillivolts != 0;
++        return battMillivolts != 0xffff;    // 0 V is shown (bench supply)
 +    }
 +
 +    // tenths of a volt, as shown

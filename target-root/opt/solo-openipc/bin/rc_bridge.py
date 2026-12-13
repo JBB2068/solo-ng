@@ -82,9 +82,6 @@ DEFAULTS = {
     "BUTTON_LABEL_A": "",
     "BUTTON_LABEL_B": "",
     "LOG_DIR": "/log/solo-openipc",
-    "FEC_ADAPT": "1",
-    "FEC_LEVELS": "8/9 8/10 8/12 8/14",
-    "FEC_START": "8/12",
     "MENU": "1",
     "MENU_BUTTON": "preset1",
     "MENU_PORT": "14670",
@@ -168,40 +165,20 @@ SETTINGS_PAIR_S = 1.5
 SETTINGS_CMD = ["sh", "/opt/solo-openipc/settings-mode.sh", "toggle"]
 SHOT_FILE = "/var/run/solo-openipc-shot.txt"   # top-bar text override (settings mode)
 
-# Hold A + B to go back to stock SoloLink (solo-ng-mode.sh). The Solo is asked
-# first over the radio link: COMMAND_LONG MAV_CMD_USER_1 (31010), param1 = 1,
-# which the Solo's mav_serial.py answers with COMMAND_ACK (0 = accepted, then
-# it switches; anything else = refused, e.g. armed). Only an accepted answer,
-# or a link that is already dead with the vehicle last seen disarmed, switches
-# the controller. Also: back to stock by itself when the Solo-NG link has been
-# silent for SWITCH_FALLBACK_S with the vehicle disarmed.
-SWITCH_BUTTONS = (BUTTON_IDS["a"], BUTTON_IDS["b"])
-MODE_FLAG = "/var/run/solo-openipc-ng"        # solo-ng-mode.sh: in Solo-NG mode
-# Solo-NG with an OpenIPC camera, no Solo (VEHICLE=camera): no A + B switch, no
-# fallback to stock, no adaptive FEC (those talk to the Solo). Vehicle changes are
-# made on the settings page.
+# A and B work the HDMI menu while it is open (no flight modes then).
+AB_BUTTONS = (BUTTON_IDS["a"], BUTTON_IDS["b"])
+# Solo-NG with an OpenIPC camera (VEHICLE=camera); back to stock from the settings
+# page (Vehicle). WFB-NG with the 3DR Solo (A + B switch, fallback, adaptive FEC)
+# was deleted on 2026-12-13.
 CAMERA_FLAG = "/var/run/solo-openipc-camera"
 SETTINGS_FLAG = "/var/run/solo-openipc-settings"
 OSD_DISABLE_FLAG = "/var/run/solo-openipc-osd.disable"
-MODE_STOCK_CMD = ["sh", "/opt/solo-openipc/solo-ng-mode.sh", "stock"]
-MAV_CMD_SOLO_NG = 31010                       # MAV_CMD_USER_1
-SOLO_COMPID = 191                             # the Solo's companion computer
-SWITCH_WAIT_S = 8.0                           # how long to ask before giving up
 
 # Camera button (a click): start / stop recording, like the stock Solo.
-#   GoPro in the 3DR gimbal: the gimbal (compid 154) sends GOPRO_HEARTBEAT (#215:
-#   status, capture_mode, flags bit 0 = recording); GOPRO_SET_REQUEST (#218)
-#   SHUTTER 1/0 starts / stops a video (in photo mode 1 takes a picture).
-#   Otherwise ArduPilot's camera (e.g. SIYI via MNT1_TYPE 8 / CAM1_TYPE 4):
+#   In camera mode the controller's DVR; otherwise ArduPilot's camera (e.g. SIYI via MNT1_TYPE 8 / CAM1_TYPE 4):
 #   MAV_CMD_VIDEO_START_CAPTURE / STOP_CAPTURE, state from the COMMAND_ACK.
 # The state goes to the HDMI OSD as "rec=0|1;res=..." text on OSD_EXTRAS_PORT.
 CAMERA_BUTTON = BUTTON_IDS["camera"]
-MSG_GOPRO_HEARTBEAT = 215
-MSG_GOPRO_SET_RESPONSE = 219
-GIMBAL_COMPID = 154
-GOPRO_CMD_SHUTTER = 2
-GOPRO_CONNECTED = 2
-GOPRO_FRESH_S = 3.0
 MAV_CMD_VIDEO_START_CAPTURE = 2500
 MAV_CMD_VIDEO_STOP_CAPTURE = 2501
 CAM_WAIT_S = 2.5          # resend the camera command until the ACK, this long
@@ -211,19 +188,12 @@ CAM_WAIT_S = 2.5          # resend the camera command until the ACK, this long
 # camera (SIYI). The stm32 daemon reports it 0-1000 in its input reports (TCP
 # INPUT_PORT 5021, msg 2003). Its position is the zoom: MAV_CMD_SET_CAMERA_ZOOM with
 # ZOOM_TYPE_RANGE, 0 % = widest, 100 % = full zoom (ZOOM_REVERSE=1 turns it round).
-# Not with a GoPro in the gimbal, nor while the HDMI menu is open.
+# Not while the HDMI menu is open.
 MAV_CMD_SET_CAMERA_ZOOM = 531
 ZOOM_TYPE_RANGE = 2
 ZOOM_STEP_PCT = 2         # send when the wheel moved this much
 ZOOM_TX_S = 0.2           # at most 5 zoom commands a second
 INPUT_REPORT_LEN = 24     # u32 id 2003, u32 len, u64 time, u16 gimbal y, u16 rate, u16 batt, u16 spare
-
-# Adaptive video FEC: the controller sees how many video packets its wfb_rx had
-# to rebuild (FEC) or lost, and asks the Solo for more or less redundancy with
-# COMMAND_LONG MAV_CMD_USER_2 (param1 k, param2 n) to compid 191; the Solo's
-# mav_serial.py applies it to wfb_tx and goes back to its air.conf values by
-# itself when the uplink is quiet. See FecAdapter.
-MAV_CMD_VIDEO_FEC = 31011
 
 # HDMI settings menu (bin/menu.py draws it through hdmi_osd). The bridge owns the
 # safety side, menu.py only the menu:
@@ -238,9 +208,9 @@ MAV_CMD_VIDEO_FEC = 31011
 #   - it closes at once when the vehicle arms, the left stick (throttle / yaw)
 #     moves, Fly, Home or Pause is pressed, settings mode starts, menu.py stops
 #     answering, or after MENU_IDLE_S without input. menu.py sends "alive" (1 s)
-#     and "close" / "switch" (= the A + B switch) to MENU_CTL_PORT. The stick
+#     and "close" to MENU_CTL_PORT. The stick
 #     link itself is never paused.
-#   - a copy of the downlink MAVLink goes to MENU_MAV_PORT (Solo settings reports).
+#   - a copy of the downlink MAVLink goes to MENU_MAV_PORT (parameter replies).
 MENU_STICK_HZ = 20
 MENU_LEFT_CLOSE = 250      # us from centre on throttle or yaw closes the menu
 MENU_ALIVE_S = 4.0
@@ -342,11 +312,6 @@ def retarget_command_long(fr, tcomp):
     target_component and CRC."""
     body = fr[1:37] + chr(tcomp) + fr[38:39]
     return "\xfe" + body + struct.pack("<H", x25crc(body + chr(152)))
-
-    def gopro_set_request(self, tsys, tcomp, cmd_id, v0):
-        # target_system, target_component, cmd_id, value[4]
-        payload = struct.pack("<BBB4B", tsys, tcomp, cmd_id, v0, 0, 0, 0)
-        return self.frame(218, 17, payload)
 
 
 def build_v1_table():
@@ -554,159 +519,29 @@ def parse_mode_buttons(text, mode_nums=None):
 
 class ButtonTriggers(object):
     """Turns the STM32's button events into press / short / long triggers for the
-    buttons that have a MODE_BUTTONS action. A long hold of A or B waits
-    COMBO_WAIT_S first, so holding A + B (switch to stock) doesn't change modes."""
-    COMBO_WAIT_S = 1.5
+    buttons that have a MODE_BUTTONS action."""
 
-    def __init__(self, actions, combo_buttons):
+    def __init__(self, actions):
         self.actions = actions
-        self.combo = set(combo_buttons)
         self.state = {}
-        self.pending = {}       # button id -> time its long-hold action is due
 
     def event(self, bid, ev, now):
         fired = []
         s = self.state.setdefault(bid, {"short": False, "long": False})
         if ev == EV_PRESS:
             s["short"] = s["long"] = False
-            self.pending.pop(bid, None)
         elif ev == EV_CLICK_RELEASE:
             fired.append((bid, "press"))
         elif ev == EV_SHORT_HOLD:
             s["short"] = True
         elif ev == EV_LONG_HOLD:
             s["long"] = True
-            if (bid, "long") in self.actions:
-                if bid in self.combo:
-                    self.pending[bid] = now + self.COMBO_WAIT_S
-                else:
-                    fired.append((bid, "long"))
+            fired.append((bid, "long"))
         elif ev == EV_RELEASE:
             if s["short"] and not s["long"]:
                 fired.append((bid, "short"))
             s["short"] = False
         return [f for f in fired if f in self.actions]
-
-    def cancel(self, bids):
-        for b in bids:
-            self.pending.pop(b, None)
-
-    def due(self, now):
-        fired = [b for b, t in self.pending.items() if now >= t]
-        for b in fired:
-            del self.pending[b]
-        return [(b, "long") for b in fired]
-
-
-# ---------------------------------------------------------------- adaptive FEC
-
-def read_wfb_pkt(path, last_ts):
-    """Newest complete PKT line of a wfb_rx -l 1000 log, if newer than last_ts:
-    (ts, all, dec_ok, fec_rec, lost) or None."""
-    try:
-        f = open(path)
-        f.seek(0, 2)
-        f.seek(max(0, f.tell() - 2000))
-        lines = f.read().split("\n")[:-1]     # the last piece may be half-written
-        f.close()
-    except (IOError, OSError):
-        return None
-    for line in reversed(lines):
-        c = line.split("\t")
-        if len(c) >= 3 and c[1] == "PKT":
-            if c[0] == last_ts:
-                return None
-            v = c[2].split(":")
-            try:
-                return (c[0], int(v[0]), int(v[3]), int(v[4]), int(v[5]))
-            except (ValueError, IndexError):
-                return None
-    return None
-
-
-class FecAdapter(object):
-    """Picks the video FEC level from the last seconds of wfb_rx counts.
-    Per second: rate = rebuilt / received data packets; redundancy of k/n is (n-k)/k.
-      up one level   rate > UP x this level's redundancy
-      up to >= start any lost packet
-      down one level DOWN_S s in a row with rate < DOWN x the LOWER level's
-                     redundancy, nothing lost and video flowing; never within
-                     HOLD_S of a step up
-      start level    no video for 3 s (the Solo also goes back by itself)
-    DOWN < UP, so a level it steps down to doesn't step straight back up.
-    With 8/9 8/10 8/12 8/14: 8/12 -> 8/10 below 5% rebuilt, 8/10 -> 8/12 above 10%,
-    8/10 -> 8/9 below 2.5%, 8/9 -> 8/10 above 5%, 8/12 -> 8/14 above 20%.
-    """
-    UP = 0.4
-    DOWN = 0.2
-    DOWN_S = 10
-    HOLD_S = 20.0
-    SETTLE_S = 2.5          # after a step down, the next 2 s of counts are skipped
-
-    def __init__(self, levels, start):
-        self.levels = levels
-        self.start = levels.index(start)
-        self.i = self.start
-        self.good = 0
-        self.hold_until = 0.0
-        self.settle_until = 0.0
-        self.quiet = 0
-
-    def red(self, i):
-        k, n = self.levels[i]
-        return float(n - k) / k
-
-    def update(self, now, all_, dec_ok, fec, lost):
-        """One second of counts. Returns a reason string when the level changed."""
-        old = self.i
-        why = None
-        if dec_ok + lost < 20:
-            self.quiet += 1
-            self.good = 0
-            if self.quiet >= 3 and self.i != self.start:
-                self.i = self.start
-                why = "no video"
-            return why
-        self.quiet = 0
-        if now < self.settle_until:
-            # wfb_tx starts a new FEC session on every change; a few packets around
-            # the switch can show as lost. Don't let that bounce the level back up.
-            return None
-        rate = float(fec) / max(1, dec_ok)
-        if lost > 0:
-            self.i = min(len(self.levels) - 1, max(self.i + 1, self.start))
-            why = "%d lost" % lost
-        elif rate > self.red(self.i) * self.UP:
-            self.i = min(len(self.levels) - 1, self.i + 1)
-            why = "%.1f%% rebuilt" % (rate * 100)
-        if self.i != old:
-            self.good = 0
-            self.hold_until = now + self.HOLD_S
-            return why
-        if self.i > 0 and rate < self.red(self.i - 1) * self.DOWN:
-            self.good += 1
-        else:
-            self.good = 0
-        if self.good >= self.DOWN_S and now >= self.hold_until:
-            self.i -= 1
-            self.good = 0
-            self.settle_until = now + self.SETTLE_S
-            return "%.1f%% rebuilt for %d s" % (rate * 100, self.DOWN_S)
-        return None
-
-    def kn(self):
-        return self.levels[self.i]
-
-
-def parse_fec_levels(text):
-    out = []
-    for item in text.split():
-        k, n = item.split("/")
-        k, n = int(k), int(n)
-        if not (1 <= k <= 32 and k <= n <= 2 * k):
-            raise ValueError("FEC_LEVELS: bad %r" % item)
-        out.append((k, n))
-    return out
 
 
 # ---------------------------------------------------------------- main loop
@@ -844,13 +679,6 @@ def spawn(cmd):
         devnull.close()
 
 
-def mtime(path):
-    try:
-        return os.path.getmtime(path)
-    except OSError:
-        return 0.0
-
-
 def video_alive(log_path, now):
     """True if wfb_rx-video.log logged >0 incoming packets in the last 3 s."""
     try:
@@ -888,7 +716,7 @@ def main():
     except (ValueError, KeyError), e:
         log("%s; mode buttons off" % e)
         mode_actions = copter_actions = plane_actions = {}
-    triggers = ButtonTriggers(mode_actions, SWITCH_BUTTONS)
+    triggers = ButtonTriggers(mode_actions)
     mode_cmds = any(a[0] == "mode" for a in mode_actions.values())
     mode_req = None         # (custom_mode, name, until) while asking the FC to switch
     next_mode_tx = 0.0
@@ -914,6 +742,9 @@ def main():
 
     rc_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     rc_sock.bind(("127.0.0.1", int(cfg["RC_IN_PORT"])))
+    # Non-blocking: each wake drains every queued stick frame and keeps only the
+    # newest, so a busy loop can never fall behind and fly on old stick positions.
+    rc_sock.setblocking(0)
     down_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     down_sock.bind(("127.0.0.1", int(cfg["MAV_DOWNLINK_PORT"])))
     out_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -939,6 +770,8 @@ def main():
           "down_dgrams": 0, "screen_tx": 0, "stm32_up": 0, "mode_slot": 0}
     labelled = False
     link_seq = 0
+    rc_fresh = False        # a stick frame arrived since the last override
+    last_ovr_t = 0.0
 
     # Idle screen: while no real vehicle is heard, tell the STM32 a DISARMED
     # vehicle (sysid TARGET_SYSID/1) is present so the screen rests on the
@@ -951,8 +784,6 @@ def main():
         # Name the mode in the top bar, so it's clear which link is in use.
         if os.path.exists(CAMERA_FLAG):
             idle_text = "OpenIPC 5G ch%s" % cfg.get("CAMERA_CHANNEL", cfg.get("CHANNEL", ""))
-        elif os.path.exists("/var/run/solo-openipc-ng"):
-            idle_text = "WFB-NG ch%s" % cfg.get("CHANNEL", "")
     idle_wait = float(cfg["IDLE_AFTER_LOSS_S"])
     idle_mav = MavV1Writer(tsys, 1)
     video_log = os.path.join(cfg.get("LOG_DIR", "/log/solo-openipc"), "wfb_rx-video.log")
@@ -978,13 +809,6 @@ def main():
     brake_follow = False    # Pause asked for Brake: Loiter after BRAKE_TO_LOITER_S
     brake_loiter_at = None
     combo_go = False
-    switch_go = False       # A + B held: go back to stock
-    switch_until = 0.0      # asking the Solo until this time (0 = not asking)
-    next_switch_tx = 0.0
-    switch_ack = None       # COMMAND_ACK result from the Solo
-    fallback_s = float(cfg.get("SWITCH_FALLBACK_S", "45") or 0)
-    bridge_t0 = time.time()
-    fallback_done = False
     msg_text = ""           # temporary top-bar message
     armed_msg_t = 0.0       # show msg_text until this time
     next_idle = 0.0
@@ -993,7 +817,6 @@ def main():
     extras = None
     if int(cfg["OSD_EXTRAS_PORT"] or 0):
         extras = ("127.0.0.1", int(cfg["OSD_EXTRAS_PORT"]))
-    gopro = None            # (status, capture_mode, flags, time) from GOPRO_HEARTBEAT
     cam_toggle = False      # camera button clicked
     cam_known = False       # ArduPilot accepted a video command at least once
     cam_rec = False         # ArduPilot camera: recording (from the last accepted command)
@@ -1015,20 +838,6 @@ def main():
     zoom_sent = None        # last zoom % sent (None: send the wheel's position again)
     next_zoom_tx = 0.0
     zoom_refused = False
-    # adaptive video FEC (see FecAdapter)
-    fec_ad = None
-    if cfg["FEC_ADAPT"] == "1":
-        try:
-            levels = parse_fec_levels(cfg["FEC_LEVELS"])
-            start = parse_fec_levels(cfg["FEC_START"])[0]
-            fec_ad = FecAdapter(levels, start)
-            log("adaptive FEC: levels %s, start %d/%d" % (cfg["FEC_LEVELS"], start[0], start[1]))
-        except (ValueError, IndexError), e:
-            log("%s; adaptive FEC off" % e)
-    wfb_log = os.path.join(cfg["LOG_DIR"], "wfb_rx-video.log")
-    fec_ts = None           # timestamp of the last PKT line used
-    next_fec_poll = 0.0
-    next_fec_tx = 0.0
     # HDMI settings menu (see MENU_STICK_HZ)
     menu_open = False
     menu_go = False         # MENU_BUTTON long-held: open or close
@@ -1083,11 +892,29 @@ def main():
 
         for s in ready:
             if s is rc_sock:
-                d = rc_sock.recv(256)
-                if len(d) == 26:
+                d = None
+                n_q = 0
+                while True:
+                    try:
+                        nd = rc_sock.recv(256)
+                    except socket.error, e:
+                        if e.args[0] in (errno.EAGAIN, errno.EWOULDBLOCK):
+                            break
+                        raise
+                    n_q += 1
+                    if len(nd) == 26:
+                        d = nd
+                        st["rc_in"] += 1
+                    else:
+                        st["rc_bad"] += 1
+                if n_q > 1:
+                    # stale frames skipped: the loop had fallen behind the STM32
+                    st["rc_skip"] = st.get("rc_skip", 0) + n_q - 1
+                    st["rc_skip_max"] = max(st.get("rc_skip_max", 0), n_q - 1)
+                if d is not None:
                     raw = struct.unpack("<8H", d[10:26])
                     raw_t = time.time()
-                    st["rc_in"] += 1
+                    rc_fresh = True     # send it now, not at the next 50 Hz tick
                     if rest is None:
                         rest = raw[:4]
                     elif max(abs(raw[i] - rest[i]) for i in range(4)) > 50:
@@ -1104,8 +931,6 @@ def main():
                             menu_send("stick %d %d %d %d" % (raw[1], raw[2], raw[0], raw[3]))
                             if abs(raw[1] - 1500) > 150 or abs(raw[2] - 1500) > 150:
                                 menu_input_t = raw_t
-                else:
-                    st["rc_bad"] += 1
             elif s is down_sock:
                 d = down_sock.recv(4096)
                 st["down_dgrams"] += 1
@@ -1157,7 +982,7 @@ def main():
                             veh_is_plane = is_plane
                             mode_actions = plane_actions if veh_is_plane else copter_actions
                             pause_mapped = any(k[0] == PAUSE_BUTTON for k in mode_actions)
-                            triggers = ButtonTriggers(mode_actions, SWITCH_BUTTONS)
+                            triggers = ButtonTriggers(mode_actions)
                             log("vehicle type: %s" % ("ArduPlane" if veh_is_plane else "ArduCopter"))
                         if reappeared or (now_hb - telem_seen_t > 5.0 and now_hb - stream_req_t > 5.0):
                             out_sock.sendto(writer.request_data_stream(tsys, tcomp), uplink)
@@ -1194,10 +1019,6 @@ def main():
                             armed_msg_t = time.time() + 5.0
                             next_shot = time.time()
                             mode_req = None
-                    # COMMAND_ACK for our switch request: command u16, result u8
-                    elif ord(f[5]) == 77 and len(f) >= 11 and switch_until and \
-                            struct.unpack("<H", f[6:8])[0] == MAV_CMD_SOLO_NG:
-                        switch_ack = ord(f[8])
                     # COMMAND_ACK for a camera button's video start / stop
                     elif ord(f[5]) == 77 and len(f) >= 11 and cam_req and \
                             struct.unpack("<H", f[6:8])[0] == cam_req[0]:
@@ -1225,19 +1046,6 @@ def main():
                             next_shot = time.time()
                         elif ord(f[8]) == 0:
                             zoom_refused = False
-                    elif ord(f[5]) == 77 and len(f) >= 11 and \
-                            struct.unpack("<H", f[6:8])[0] == MAV_CMD_VIDEO_FEC:
-                        if ord(f[8]) != 0 and st.get("fec_ack") != ord(f[8]):
-                            log("Solo refused the video FEC change (COMMAND_ACK %d)" % ord(f[8]))
-                        st["fec_ack"] = ord(f[8])
-                    elif ord(f[5]) == MSG_GOPRO_HEARTBEAT and len(f) >= 11:
-                        gopro = (ord(f[6]), ord(f[7]), ord(f[8]), time.time())
-                    elif ord(f[5]) == MSG_GOPRO_SET_RESPONSE and len(f) >= 10 and \
-                            ord(f[6]) == GOPRO_CMD_SHUTTER and ord(f[7]) != 0:
-                        log("camera: the GoPro refused the shutter command")
-                        msg_text = "GoPro refused"
-                        armed_msg_t = time.time() + 3.0
-                        next_shot = time.time()
                 if screen_on and frames:
                     link_seq = send_link_packets(scr_sock, screen, frames, link_seq)
                     st["screen_tx"] += len(frames)
@@ -1281,9 +1089,6 @@ def main():
                     menu_alive_t = time.time()
                 elif d.startswith("close") and menu_open:
                     menu_close = "menu"
-                elif d.startswith("switch") and menu_open:
-                    menu_close = "switch to Solo"
-                    switch_go = True        # same checks as holding A + B
             elif s is buttons.sock:
                 for bid, ev, mask in buttons.read():
                     active_t = time.time()
@@ -1315,30 +1120,23 @@ def main():
                             menu_send("btn %d %d" % (bid, ev))
                             menu_input_t = active_t
                             if bid not in FLIGHT_BUTTONS and bid not in SETTINGS_BUTTONS \
-                                    and bid not in SWITCH_BUTTONS:
+                                    and bid not in AB_BUTTONS:
                                 continue    # camera: no recording toggle while in the menu
                     if bid == CAMERA_BUTTON and not (menu_open and bid == menu_btn):
                         log("button %d event %d" % (bid, ev))
                         if ev == EV_CLICK_RELEASE:
                             cam_toggle = True
-                    if bid in SETTINGS_BUTTONS or bid in SWITCH_BUTTONS:
+                    if bid in SETTINGS_BUTTONS:
                         log("button %d event %d" % (bid, ev))
                         if ev == EV_HELD:
                             held_t[bid] = active_t
-                            for combo in (SETTINGS_BUTTONS, SWITCH_BUTTONS):
-                                ts = [held_t.get(b) for b in combo]
-                                if None not in ts and max(ts) - min(ts) <= SETTINGS_PAIR_S:
-                                    if combo == SETTINGS_BUTTONS:
-                                        combo_go = True
-                                    else:
-                                        switch_go = True
-                                    held_t.clear()   # one action per hold
+                            ts = [held_t.get(b) for b in SETTINGS_BUTTONS]
+                            if None not in ts and max(ts) - min(ts) <= SETTINGS_PAIR_S:
+                                combo_go = True
+                                held_t.clear()   # one action per hold
                     fired = triggers.event(bid, ev, active_t)
-                    if combo_go or switch_go:
-                        triggers.cancel(SWITCH_BUTTONS + SETTINGS_BUTTONS)
-                    if menu_open and (bid in SWITCH_BUTTONS or bid == PAUSE_BUTTON):
+                    if menu_open and (bid in AB_BUTTONS or bid == PAUSE_BUTTON):
                         fired = []          # A / B / Pause work the menu, not flight modes
-                        triggers.cancel(SWITCH_BUTTONS + (PAUSE_BUTTON,))
                     for key in fired:
                         mode_action.append(key)
 
@@ -1395,8 +1193,6 @@ def main():
                 log("settings menu closed (%s)" % menu_close)
             menu_close = None
         # Flight mode buttons
-        if not (combo_go or switch_go):
-            mode_action.extend(triggers.due(now))
         while mode_action:
             bid, trig = mode_action.pop(0)
             act = mode_actions.get((bid, trig))
@@ -1514,8 +1310,7 @@ def main():
                 # param1 = MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, param2 = custom_mode
                 out_sock.sendto(writer.command_long(tsys, tcomp, MAV_CMD_DO_SET_MODE, 1.0,
                                                     float(mode_req[0])), uplink)
-        # Camera button & auto-arm DVR: start / stop recording (DVR in camera mode, else GoPro / ArduPilot)
-        gp_on = gopro is not None and now - gopro[3] < GOPRO_FRESH_S and gopro[0] == GOPRO_CONNECTED
+        # Camera button & auto-arm DVR: start / stop recording (DVR in camera mode, else ArduPilot)
         dvr_want = None
         if dvr_auto_arm and os.path.exists(CAMERA_FLAG):
             if veh_armed and not dvr_prev_armed:
@@ -1535,16 +1330,6 @@ def main():
             elif veh_seen_t is None or now - veh_seen_t > 3.0:
                 log("camera button: no vehicle")
                 msg_text = "No vehicle"
-            elif gp_on:
-                if gopro[1] == 0:           # video mode: toggle on the GoPro's own flag
-                    want = 0 if gopro[2] & 1 else 1
-                    msg_text = "Recording" if want else "Recording stopped"
-                else:                       # photo / burst / time lapse: one shutter press
-                    want = 1
-                    msg_text = "Photo"
-                log("camera button: GoPro shutter %d (mode %d)" % (want, gopro[1]))
-                fr = writer.gopro_set_request(tsys, GIMBAL_COMPID, GOPRO_CMD_SHUTTER, want)
-                out_sock.sendto(fr, uplink)
             else:
                 cmd = MAV_CMD_VIDEO_STOP_CAPTURE if cam_rec else MAV_CMD_VIDEO_START_CAPTURE
                 log("camera button: video %s" % ("stop" if cam_rec else "start"))
@@ -1617,7 +1402,7 @@ def main():
         # Zoom wheel: its position is the zoom (SIYI through ArduPilot)
         if inputs and inputs.wheel is not None:
             veh_here = veh_seen_t is not None and now - veh_seen_t < 3.0
-            if not veh_here or gp_on or menu_open:
+            if not veh_here or menu_open:
                 zoom_sent = None    # re-send the wheel's position once it applies again
             elif now >= next_zoom_tx:
                 pct = int(round(inputs.wheel / 10.0))
@@ -1636,34 +1421,9 @@ def main():
                     st["zoom"] = pct
                     out_sock.sendto(writer.command_long(tsys, tcomp, MAV_CMD_SET_CAMERA_ZOOM,
                                                         float(ZOOM_TYPE_RANGE), float(pct)), uplink)
-        # Adaptive video FEC: one decision per wfb_rx stats line (1/s), sent to the Solo
-        # on a change and repeated every 2 s (the Solo ignores repeats).
-        if fec_ad and os.path.exists(MODE_FLAG) and not os.path.exists(SETTINGS_FLAG) \
-                and not os.path.exists(CAMERA_FLAG):
-            if now >= next_fec_poll:
-                next_fec_poll = now + 0.5
-                p = read_wfb_pkt(wfb_log, fec_ts)
-                if p:
-                    fec_ts = p[0]
-                    why = fec_ad.update(now, p[1], p[2], p[3], p[4])
-                    if why:
-                        k, n = fec_ad.kn()
-                        log("video FEC -> %d/%d (%s)" % (k, n, why))
-                        st["fec"] = "%d/%d" % (k, n)
-                        next_fec_tx = now
-            if now >= next_fec_tx and veh_seen_t is not None and now - veh_seen_t < 3.0:
-                next_fec_tx = now + 2.0
-                k, n = fec_ad.kn()
-                out_sock.sendto(writer.command_long(tsys, SOLO_COMPID, MAV_CMD_VIDEO_FEC,
-                                                    float(k), float(n)), uplink)
         if extras and now >= next_extras:
             next_extras = now + 1.0
-            if fec_ad and os.path.exists(MODE_FLAG) and not os.path.exists(CAMERA_FLAG):
-                out_sock.sendto("fecr=%d/%d" % fec_ad.kn(), extras)
-            if gp_on:
-                out_sock.sendto("rec=%d;res=%s" % (gopro[2] & 1, "PHOTO" if gopro[1] == 1 else "GoPro"),
-                                extras)
-            elif cam_known:
+            if cam_known:
                 out_sock.sendto("rec=%d;res=" % cam_rec, extras)
         if combo_go and veh_armed:
             # Never pause the stick link while armed. veh_armed is the last
@@ -1673,68 +1433,6 @@ def main():
             msg_text = "ARMED: no settings"
             armed_msg_t = now + 5.0
             next_shot = now
-        if switch_go:
-            switch_go = False
-            if veh_armed:
-                log("A + B held while armed: switch to stock refused")
-                msg_text = "ARMED: no switch"
-            elif not os.path.exists(MODE_FLAG):
-                log("A + B held, but not in Solo-NG mode (solo-ng-mode.sh)")
-                msg_text = "Not in Solo-NG mode"
-            elif os.path.exists(CAMERA_FLAG):
-                log("A + B held in camera mode: no Solo to switch (settings page: Vehicle)")
-                msg_text = "Camera mode"
-            elif switch_until:
-                log("A + B held: already asking the Solo")
-                msg_text = "Switching to Solo"
-            else:
-                log("A + B held: asking the Solo to go back to stock")
-                switch_until = now + SWITCH_WAIT_S
-                next_switch_tx = now
-                switch_ack = None
-                msg_text = "Switching to Solo"
-            armed_msg_t = now + 5.0
-            next_shot = now
-        if switch_until:
-            go = False
-            if switch_ack is not None:
-                if switch_ack == 0:
-                    log("Solo accepted: switching to stock")
-                    go = True
-                else:
-                    log("Solo refused (COMMAND_ACK result %d)" % switch_ack)
-                    msg_text = "Solo refused switch"
-                switch_until = 0.0
-            elif now >= switch_until:
-                switch_until = 0.0
-                if not veh_armed and (veh_seen_t is None or now - veh_seen_t > 3.0):
-                    # Link already dead: the Solo goes back to stock by itself
-                    # (no uplink for its fallback time), so follow it.
-                    log("no answer and no link: switching to stock anyway")
-                    go = True
-                else:
-                    log("no answer from the Solo: staying in Solo-NG mode")
-                    msg_text = "Solo not answering"
-            elif now >= next_switch_tx:
-                next_switch_tx = now + 0.3
-                out_sock.sendto(writer.command_long(tsys, SOLO_COMPID, MAV_CMD_SOLO_NG, 1.0),
-                                uplink)
-            if switch_until == 0.0:
-                armed_msg_t = now + 5.0
-                next_shot = now
-                if go:
-                    msg_text = "Switching to Solo"
-                    children.append(spawn(MODE_STOCK_CMD))
-        # Fallback: Solo-NG link silent for fallback_s with the vehicle disarmed
-        # (a failed switch, or the Solo's own fallback / heat guard): back to stock.
-        if fallback_s > 0 and not fallback_done and not veh_armed and not switch_until \
-                and os.path.exists(MODE_FLAG) and not os.path.exists(SETTINGS_FLAG) \
-                and not os.path.exists(CAMERA_FLAG):
-            quiet_since = max(veh_seen_t or 0.0, bridge_t0, mtime(MODE_FLAG))
-            if now - quiet_since > fallback_s:
-                fallback_done = True
-                log("no vehicle for %.0f s, disarmed: back to stock" % (now - quiet_since))
-                children.append(spawn(MODE_STOCK_CMD + ["--fallback"]))
         if combo_go:
             combo_go = False
             log("Preset 1 + Preset 2 held: toggling settings mode")
@@ -1746,10 +1444,13 @@ def main():
             except OSError, e:
                 log("settings toggle failed: %s" % e)
             next_shot = now + 2.0   # let the script write the new top-bar text
-        if now >= next_tx:
-            next_tx += period
-            if next_tx < now:
-                next_tx = now + period
+        # An override goes out as soon as a new stick frame arrives (saves up to one
+        # tick, ~10 ms on average), at most RC_RATE_HZ / 0.6; the tick still
+        # repeats the last frame if the STM32 goes quiet.
+        if now >= next_tx or (rc_fresh and now - last_ovr_t >= 0.6 * period):
+            rc_fresh = False
+            last_ovr_t = now
+            next_tx = now + period
             if raw is not None and now - raw_t <= stale:
                 if menu_open:
                     # The right stick works the menu: hold roll / pitch centred.
@@ -1778,11 +1479,12 @@ def main():
             st["idle_sleep"] = 1 if asleep else 0
             st["idle_screen"] = 1 if idle else 0
             if idle:
-                # disarmed quad, ArduPilot, STABILIZE, STANDBY; battery unknown;
+                # disarmed quad, ArduPilot, STABILIZE, STANDBY; battery unknown (0xffff mV:
+                # the screen hides the voltage, 0 would show 0.0V);
                 # EKF flags good so it doesn't sit on "Searching for GPS"
                 f = [idle_mav.frame(0, 50, struct.pack("<IBBBBB", 0, 2, 3, 1, 3, 3)),
                      idle_mav.frame(1, 124, struct.pack("<IIIHHhHHHHHHb",
-                                    0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, -1)),
+                                    0, 0, 0, 0, 0xffff, -1, 0, 0, 0, 0, 0, 0, -1)),
                      idle_mav.frame(193, 71, struct.pack("<fffffH",
                                     0, 0, 0, 0, 0, 0x3ff))]
                 link_seq = send_link_packets(scr_sock, screen, f, link_seq)

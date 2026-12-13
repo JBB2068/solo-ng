@@ -4,16 +4,13 @@
 # Runs before init starts the stock stm32 daemon, so /var/run/solo.ip is ours
 # before stm32 first reads it.
 #
-# BOOT_VIDEO in etc/openipc.conf:
-#   0     RC bridge + idle screen only; the SoloLink AP stays up (SSH, phone)
-#   1     also start 5.8 GHz video (takes the AP down: single Wi-Fi card)
-#   auto  like 1 if the card can tune $CHANNEL, otherwise like 0
-# The phone settings server (web/settings_server.py, port 8080) always runs; it
-# is reachable whenever the AP is up (settings mode: hold Preset 1 + Preset 2).
-# BOOT_MODE=stock + VEHICLE (docs/vehicle-choice.md): solo = stock SoloLink;
+# The controller always boots as a stock Solo controller. The phone settings
+# server (web/settings_server.py) always runs; it is reachable whenever the AP
+# is up (settings mode: hold Preset 1 + Preset 2).
+# VEHICLE (docs/vehicle-choice.md): solo = stock SoloLink;
 # camera = straight into Solo-NG with the OpenIPC camera (solo-ng-mode.sh camera);
-# solo_ng = pair, then switch controller + Solo to WFB-NG (solo-ng-mode.sh ng-boot);
-# ask = choose on the controller screen (bin/boot_ask.py).
+# ask = choose on the controller screen (bin/boot_ask.py). solo_ng (WFB-NG 2.4 GHz
+# with the Solo) was removed on 2026-12-13: a saved solo_ng now boots as solo.
 # To skip everything for one boot: touch /opt/solo-openipc/etc/no-boot
 
 BASE=/opt/solo-openipc
@@ -21,10 +18,18 @@ BASE=/opt/solo-openipc
 . $BASE/lib.sh
 mkdir -p $LOG_DIR
 exec >>$LOG_DIR/boot.log 2>&1
-echo "=== boot $(date) BOOT_MODE=${BOOT_MODE:-ng} BOOT_VIDEO=${BOOT_VIDEO:-0} VEHICLE=${VEHICLE:-solo}"
+echo "=== boot $(date) VEHICLE=${VEHICLE:-solo}"
 # rc.local can run again on a runlevel change (stock mode goes 3 -> 4): once per boot.
 [ -e /var/run/solo-openipc-boot.done ] && { echo "already ran this boot"; exit 0; }
 touch /var/run/solo-openipc-boot.done
+
+# VEHICLE=solo_ng (WFB-NG 2.4 GHz with the Solo) was removed on 2026-12-13:
+# a controller that still has it saved becomes Stock SoloLink, once.
+if [ "$VEHICLE" = solo_ng ]; then
+    sed -i 's/^VEHICLE=solo_ng/VEHICLE=solo/' $BASE/etc/openipc.conf
+    VEHICLE=solo
+    echo "VEHICLE=solo_ng is no longer offered: set to solo"
+fi
 
 if [ -e $BASE/etc/no-boot ]; then
     echo "skipped: $BASE/etc/no-boot exists"
@@ -51,62 +56,41 @@ echo "wifi-card: $(sh $BASE/wifi-card.sh 2>&1 | tr '\n' ' ')"
 # check the SoloLink AP really beacons and start it on a fixed channel if not.
 ( sh $BASE/ap-watchdog.sh ) >/dev/null 2>&1 &
 
-if [ "${BOOT_MODE:-ng}" = stock ]; then
-    # Normal 3DR controller (stock inittab entries active, see
-    # install-boot-default.sh --switch). Only the A + B switch watcher runs;
-    # the RC bridge starts when solo-ng-mode.sh switches to Solo-NG.
-    rm -f /var/run/solo-openipc-ng
-    touch /var/run/solo-openipc-watch.run
-    (
-        while [ -e /var/run/solo-openipc-watch.run ]; do
-            python $BASE/bin/mode_watch.py >>$LOG_DIR/mode_watch.log 2>&1
-            sleep 2
-        done
-    ) &
-    echo "stock mode; switch watcher loop pid $!"
-    rm -f $CAMERA_FLAG
-    case "${VEHICLE:-solo}" in
-    camera)
-        # OpenIPC 5 GHz camera, no Solo: straight into Solo-NG. Detached, because
-        # rc.local runs inside init's "rc 3" and pair_server (which it waits for)
-        # only starts after that. Stays in stock mode if the card can't tune
-        # CAMERA_CHANNEL.
-        ( sh $BASE/solo-ng-mode.sh camera --boot ) >/dev/null 2>&1 &
-        echo "VEHICLE=camera: solo-ng-mode.sh camera started (pid $!)" ;;
-    solo_ng)
-        # WFB-NG 2.4 GHz with the Solo: pair as usual, then switch both (A + B).
-        ( sleep 3; sh $BASE/solo-ng-mode.sh ng-boot ) >/dev/null 2>&1 &
-        echo "VEHICLE=solo_ng: solo-ng-mode.sh ng-boot started (pid $!)" ;;
-    ask)
-        # Ask on the controller's screen (A / B / Pause), stock if nobody answers.
-        ( sleep 3; python $BASE/bin/boot_ask.py ) >>$LOG_DIR/boot_ask.log 2>&1 &
-        echo "VEHICLE=ask: boot_ask.py started (pid $!)" ;;
-    esac
-    echo "boot done"
-    exit 0
+# Solo-NG picture on HDMI straight away, so the A / B question at power-on and the wait
+# for the Solo show it (stock_menu.py and its OSD start only once a Solo is paired).
+if [ -n "$SPLASH" ] && [ -r "$SPLASH" ] && [ "$(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)" = 16 ]; then
+    zcat "$SPLASH" > /dev/fb0 2>/dev/null && echo "splash $SPLASH"
 fi
 
-# Dedicated ground station: the camera flag turns the IP tunnel on (start-rc.sh).
+# Normal 3DR controller (stock inittab entries active). Only the A + B switch watcher runs;
+# the RC bridge starts when solo-ng-mode.sh switches to Solo-NG.
+rm -f /var/run/solo-openipc-ng
+touch /var/run/solo-openipc-watch.run
+(
+    while [ -e /var/run/solo-openipc-watch.run ]; do
+        python $BASE/bin/mode_watch.py >>$LOG_DIR/mode_watch.log 2>&1
+        sleep 2
+    done
+) &
+echo "stock mode; switch watcher loop pid $!"
 rm -f $CAMERA_FLAG
-[ "${VEHICLE:-solo}" = camera ] && { touch $CAMERA_FLAG; camera_channel; }
-
-video=0
-case "${BOOT_VIDEO:-0}" in
-1) video=1 ;;
-auto)
-    if card_can_tune; then video=1; else echo "no card for channel $CHANNEL, video not started"; fi ;;
+# etc/last-boot: the mode booted last time, which Ask at bootup uses when nobody answers.
+case "${VEHICLE:-solo}" in
+solo) echo solo > $BASE/etc/last-boot ;;
+camera)
+    echo camera > $BASE/etc/last-boot
+    # OpenIPC 5 GHz camera, no Solo: straight into Solo-NG. Detached, because
+    # rc.local runs inside init's "rc 3" and pair_server (which it waits for)
+    # only starts after that. Stays in stock mode if the card can't tune
+    # CAMERA_CHANNEL.
+    ( sh $BASE/solo-ng-mode.sh camera --boot ) >/dev/null 2>&1 &
+    echo "VEHICLE=camera: solo-ng-mode.sh camera started (pid $!)" ;;
+ask)
+    # Ask on the controller's screen (A = stock, B = camera); no answer = last boot.
+    # While it asks, /var/run/solo-openipc-asking keeps the stock OSD (mode_watch.py) off the HDMI picture.
+    touch /var/run/solo-openipc-asking
+    ( sleep 3; python $BASE/bin/boot_ask.py; rm -f /var/run/solo-openipc-asking ) >>$LOG_DIR/boot_ask.log 2>&1 &
+    echo "VEHICLE=ask: boot_ask.py started (pid $!)" ;;
 esac
-
-if [ $video = 1 ]; then
-    if $BASE/start-video.sh; then
-        $BASE/start-rc.sh || { echo "start-rc with radio failed, bridge only"; $BASE/start-rc.sh --no-radio; }
-    else
-        echo "start-video failed, restoring the AP"
-        $BASE/stop-video.sh
-        $BASE/start-rc.sh --no-radio
-    fi
-else
-    $BASE/start-rc.sh --no-radio
-fi
 echo "boot done"
 exit 0
