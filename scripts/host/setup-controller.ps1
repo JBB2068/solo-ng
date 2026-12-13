@@ -1,5 +1,5 @@
 # Set up a 3DR Solo controller from start to finish, from this PC, for either use:
-#   - with a Solo: the Solo is found on the controller's Wi-Fi and set up too
+#   - with a Solo: the Solo is found on the controller's Wi-Fi and updated to Open Solo 4
 #   - only a controller, for an OpenIPC camera (needs the 5 GHz Wi-Fi card)
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\host\setup-controller.ps1 -Ssid SoloLink_XXXXXX
@@ -10,21 +10,22 @@
 #   3. Open Solo 4.0.0 where something older runs. With an older Solo, Solo Web Utility's
 #      Full Install does it, for Solo, Cube and controller: this starts its installer, opens
 #      its page and waits. A controller alone is updated from here. Erases settings; asks first.
-#   4. installs the Solo-NG package on the controller, and its other half on the Solo
+#   4. installs the Solo-NG package on the controller, and removes an older version's part
+#      from the Solo (WFB-NG with the Solo was deleted on 2026-12-13: it flies on SoloLink)
 #
 #   -Check                 only look; changes nothing except adding the SSH keys
 #   -Vehicle solo|camera   don't look or ask
 #   -Utility FILE          Solo Web Utility's Windows installer (default: the newest one in
 #                          build\out\firmware, Documents\SoloWebUtility2\release\dist, Downloads)
 #   -Yes                   don't ask before the Open Solo update
-#   -Defaults -NoKeys -Splash      as in install-controller.ps1
+#   -Defaults -NoKeys -NoSplash    as in install-controller.ps1
 #
 # Only these two devices may be on, batteries well charged, props OFF. The controller's image
 # comes from build\out\firmware\ (get-opensolo.py), packages from build\out\package\ (make-package.py).
 param([Parameter(Mandatory = $true)][string]$Ssid, [switch]$Check, [switch]$Yes,
       [ValidateSet('auto', 'solo', 'camera')][string]$Vehicle = 'auto',
       [string]$Utility = '',
-      [switch]$Defaults, [switch]$NoKeys, [switch]$Splash)
+      [switch]$Defaults, [switch]$NoKeys, [switch]$Splash, [switch]$NoSplash)
 Set-Location (Join-Path $PSScriptRoot '..\..')
 function Stop-Here($m) { Write-Host "STOP: $m" -ForegroundColor Red; exit 1 }
 if ($Ssid -notmatch '^SoloLink_[A-Za-z0-9_-]+$') { Stop-Here "the Wi-Fi name looks wrong: $Ssid" }
@@ -244,7 +245,7 @@ if ($flies -eq 'solo' -and -not $Check) {
 }
 # ------------------------------------------------------------------ 4. the packages
 $a = @{ Ssid = $Ssid }
-foreach ($n in 'Check', 'Defaults', 'NoKeys', 'Splash') { if ((Get-Variable $n).Value) { $a[$n] = $true } }
+foreach ($n in 'Check', 'Defaults', 'NoKeys', 'NoSplash') { if ((Get-Variable $n).Value) { $a[$n] = $true } }
 if ($flies) { $a['Vehicle'] = $flies }
 & "$PSScriptRoot\install-controller.ps1" @a
 if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -255,34 +256,10 @@ if ($flies -eq 'camera') {
 }
 if ($flies -ne 'solo' -or $Check) { exit 0 }
 
-$pkg = Get-ChildItem build\out\package\solo-ng-solo-*.tar.gz -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime | Select-Object -Last 1
-if (-not $pkg) { Stop-Here 'no package for the Solo: run python scripts\host\make-package.py' }
-# The Solo has to use the controller's channel, link id, FEC and key.
-$conf = @(Invoke-On controller "grep -E '^(CHANNEL|BANDWIDTH|LINK_ID|FEC_START)=' /opt/solo-openipc/etc/openipc.conf")
-$set = ''
-foreach ($l in $conf) {
-    if ($l -match '^(CHANNEL|BANDWIDTH|LINK_ID)=([A-Za-z0-9]+)') { $set += " --set $($Matches[1])=$($Matches[2])" }
-    if ($l -match '^FEC_START=(\d+)/(\d+)') { $set += " --set VIDEO_FEC_K=$($Matches[1]) --set VIDEO_FEC_N=$($Matches[2])" }
+# Older versions put a part on the Solo (/opt/solo-openipc, started from /etc/rc.local).
+if ("$(Invoke-On solo '[ -f /opt/solo-openipc/uninstall-air.sh ] && echo old')" -match 'old') {
+    Invoke-On solo 'sh /opt/solo-openipc/uninstall-air.sh --keep-logs'
+    if ($LASTEXITCODE -ne 0) { Stop-Here 'the old Solo-NG part could not be removed from the Solo, see above. Run this again.' }
 }
-if (([regex]::Matches($set, '--set')).Count -ne 5) { Stop-Here "can't read the controller's link settings; the Solo's half is not installed" }
-$tmp = Join-Path $env:TEMP ("solo-ng-" + [guid]::NewGuid().ToString('N'))
-$oc = Get-SshArgs controller; $os = Get-SshArgs solo
-$d = '/log/solo-ng-install'; $rc = 1
-try {
-    scp @oc -q 'artoo:/opt/solo-openipc/keys/drone.key' $tmp
-    if ($LASTEXITCODE -ne 0) { Stop-Here 'no drone.key on the controller; the Solo''s half is not installed' }
-    Invoke-On solo "rm -rf $d && mkdir -p $d && chmod 700 $d"
-    scp @os -q $pkg.FullName "solo:$d/package.tar.gz"
-    if ($LASTEXITCODE -eq 0) { scp @os -q $tmp "solo:$d/drone.key" }
-    if ($LASTEXITCODE -eq 0) {
-        Invoke-On solo "cd $d && tar xzf package.tar.gz && sh solo-ng-solo/install.sh --drone-key $d/drone.key$set"
-        $rc = $LASTEXITCODE
-    }
-} finally {
-    Remove-Item -Force $tmp -ErrorAction SilentlyContinue
-    Invoke-On solo "rm -rf $d; sync"        # the key must not stay there
-}
-if ($rc -ne 0) { Stop-Here 'the Solo''s half is not installed, see above. Run this again.' }
 Write-Host 'Done. Switch the Solo and the controller off and on to use it.' -ForegroundColor Green
 exit 0

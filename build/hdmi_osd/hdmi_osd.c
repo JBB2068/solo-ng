@@ -23,8 +23,7 @@
  *                     VPU decodes nothing; colour key + opacity while it does
  *   --settings openipc.conf      also reads the OSD_* keys (see load_settings)
  *   --demo            moving sample values (previews, bench test)
- * plus the Solo's CPU temperature panel (NAMED_VALUE_FLOAT "CPU_TEMP") and
- * selectable distance / speed / temperature units, and the on-screen settings
+ * plus selectable distance / speed units, and the on-screen settings
  * menu: bin/menu.py sends "MENU" text on the extras port, drawn as a centred
  * panel over everything else (see menu_feed; docs/hdmi-menu.md).
  *   --menu-file FILE  draw this menu message (previews)
@@ -79,9 +78,9 @@ static int set_messages = 1;                /* settings.conf messages= (autopilo
 static int set_msg_secs = 8;                /* settings.conf msg_secs= (how long a message stays) */
 static const char *opt_cable = "/sys/devices/soc0/soc.1/20e0000.hdmi_video/cable_state";
 static int opt_imperial = 0;
-/* units: distance/altitude/climb in feet; speed 0 m/s, 1 km/h, 2 mph, 3 kn; temperature in F.
-   -1 = follow opt_imperial (metric: m, m/s, C; imperial: ft, mph, F) */
-static int opt_dist_ft = -1, opt_speed_u = -1, opt_temp_f = -1;
+/* units: distance/altitude/climb in feet; speed 0 m/s, 1 km/h, 2 mph, 3 kn.
+   -1 = follow opt_imperial (metric: m, m/s; imperial: ft, mph) */
+static int opt_dist_ft = -1, opt_speed_u = -1;
 static int opt_nopanel = 0;                 /* OSD_BG=none: text only, no panels */
 static const char *opt_wfb_log = NULL;      /* Solo-NG: wfb_rx -l log for the link panel */
 static const char *opt_splash = NULL;       /* Solo-NG: raw RGB565 image shown while no video */
@@ -134,10 +133,8 @@ typedef struct {
     int rec; char res[16]; int rec_secs; double rec_start; char msg[64];
     /* newest autopilot STATUSTEXT */
     char stxt[51]; int stxt_sev; double t_stxt;
-    /* Solo-NG: Solo CPU temperature (deg C), video link from the wfb_rx log */
-    float cpu_temp; double t_temp;
+    /* Solo-NG: video link from the wfb_rx log */
     int rssi, have_rssi, fec, lost; double t_link;
-    char fecr[8]; double t_fecr;          /* adaptive FEC k/n (rc_bridge.py extras "fecr=") */
 } state_t;
 
 static state_t st;
@@ -198,10 +195,6 @@ static void handle_msg(uint32_t id, uint8_t sys, uint8_t comp, const uint8_t *p)
 {
     double t = now_s();
     (void)sys;
-    if (id == 251) {   /* NAMED_VALUE_FLOAT: the Solo's CPU temperature (Solo-NG mav_serial.py) */
-        if (!strncmp((const char *)p + 8, "CPU_TEMP", 9)) { st.cpu_temp = rdf(p + 4); st.t_temp = t; }
-        return;
-    }
     if (comp != 1) return;                 /* autopilot only */
     switch (id) {
     case 0:
@@ -355,11 +348,6 @@ static void extras_feed(char *s)
         if (!eq) continue;
         *eq = 0;
         const char *k = kv, *v = eq + 1;
-        if (!strcmp(k, "fecr")) {               /* not a camera key: keeps t_extra alone */
-            snprintf(st.fecr, sizeof(st.fecr), "%s", v);
-            st.t_fecr = now_s();
-            continue;
-        }
         cam = 1;
         if (!strcmp(k, "rec")) {
             int r = atoi(v);
@@ -442,7 +430,7 @@ static void demo_values(double t)
     if (!t0) t0 = t - (getenv("HDMI_OSD_DEMO_T") ? atof(getenv("HDMI_OSD_DEMO_T")) : 0);
     double k = t - t0;
     static const uint32_t modes[] = {5, 2, 6, 16};
-    st.t_hb = st.t_sys = st.t_gps = st.t_pos = st.t_hud = st.t_temp = t;
+    st.t_hb = st.t_sys = st.t_gps = st.t_pos = st.t_hud = t;
     st.custom_mode = modes[(int)(k / 5) % 4];
     st.base_mode = ((int)(k / 10) % 2) ? 0x80 : 0;
     st.vtype = 2;
@@ -456,15 +444,13 @@ static void demo_values(double t)
     st.heading = (int)(k * 6) % 360;
     st.home_lat = 375000000; st.home_lon = -1220000000; st.have_home = 1;
     st.lat = st.home_lat + (int32_t)(fmod(k, 60) * 120); st.lon = st.home_lon + (int32_t)(fmod(k, 60) * 90);
-    st.cpu_temp = 70 + (float)fmod(k, 60) / 2;
     if (!opt_wfb_log) {
         st.have_rssi = 1; st.rssi = -48 - (int)fmod(k, 30); st.fec = (int)k % 4; st.lost = (int)(k / 13) % 2; st.t_link = t;
     }
     {   /* camera: recording 15 s of every 30 */
         int r = fmod(k, 30) < 15;
         if (r && !st.rec) st.rec_start = t - fmod(k, 30);
-        st.rec = r; st.t_extra = t; snprintf(st.res, sizeof st.res, "GoPro");
-        snprintf(st.fecr, sizeof st.fecr, "%s", fmod(k, 40) < 20 ? "8/10" : "8/12"); st.t_fecr = t;
+        st.rec = r; st.t_extra = t; snprintf(st.res, sizeof st.res, "DVR");
     }
     if (fmod(k, 20) >= 12 && t - st.t_stxt > 20) {   /* armed, every 20 s */
         snprintf(st.stxt, sizeof st.stxt, "Demo: Solo-NG HDMI overlay"); st.stxt_sev = 6; st.t_stxt = t;
@@ -896,9 +882,7 @@ static void draw_frame(double t)
                 Lrrect(974 + k * 7, 117 - 5 - k * 4, 978 + k * 7, 117, 1, k < lit ? rc : C(255, 255, 255, 50));
             snprintf(b, sizeof b, "%d", r);
             float w2 = Ltext(1012, 108, b, &S16, WHITE, 'l', 'm');
-            float w3 = Ltext(1012 + w2 + 4, 108, "dBm", &M13, DIM, 'l', 'm');
-            if (t - st.t_fecr < 5 && st.fecr[0])          /* adaptive FEC level, k/n */
-                Ltext(1012 + w2 + 4 + w3 + 12, 108, st.fecr, &M13, ACC, 'l', 'm');
+            Ltext(1012 + w2 + 4, 108, "dBm", &M13, DIM, 'l', 'm');
             snprintf(b, sizeof b, "LOST %d", st.lost);
             w2 = Ltext(1240, 108, b, &M13, st.lost ? BAD : DIM, 'r', 'm');
             snprintf(b, sizeof b, "FEC %d", st.fec);
@@ -907,21 +891,6 @@ static void draw_frame(double t)
             Lcircle(980, 108, 7, BAD);
             Ltext(998, 108, "NO VIDEO LINK", &S16, BAD, 'l', 'm');
         }
-    }
-
-    /* Solo-NG: the Solo's CPU temperature. The i.MX6 throttles at 85 C, the Solo
-       goes back to stock at 96 C (air_ctl.py heat guard), the kernel stops at 100 C. */
-    if (st.t_temp > 0) {
-        grp(24, 22);
-        Lpanel(24, 88, 170, 40, 20);
-        float c = st.cpu_temp;
-        col_t tc = c < 85 ? WHITE : c < 93 ? WARN : BAD;
-        Lrrect(45, 97, 51, 112, 3, c < 85 ? ACC : tc);
-        Lcircle(48, 114, 6, c < 85 ? ACC : tc);
-        Ltext(66, 108, "CPU", &M13, DIM, 'l', 'm');
-        int tf = opt_temp_f >= 0 ? opt_temp_f : opt_imperial;
-        snprintf(b, sizeof b, "%.0f°%s", tf ? c * 9 / 5 + 32 : c, tf ? "F" : "C");
-        Ltext(178, 108, b, &S16, tc, 'r', 'm');
     }
 
     /* recording (SoloWebUtility2 extras; in Solo-NG from rc_bridge.py, the camera
@@ -1488,7 +1457,7 @@ static int load_settings(void)   /* returns 1 if the text size changed */
     char line[256];
     int old_size = g_size, old_alpha = opt_global_alpha, old_nopanel = opt_nopanel;
     int old_bg[3] = {opt_key_bg[0], opt_key_bg[1], opt_key_bg[2]};
-    opt_dist_ft = opt_speed_u = opt_temp_f = -1;   /* empty OSD_*_UNIT = follow OSD_UNITS */
+    opt_dist_ft = opt_speed_u = -1;   /* empty OSD_*_UNIT = follow OSD_UNITS */
     opt_nopanel = 0;
     while (fgets(line, sizeof line, f)) {
         char k[32], v[64];
@@ -1507,7 +1476,6 @@ static int load_settings(void)   /* returns 1 if the text size changed */
             else if (!strcmp(n, "UNITS")) opt_imperial = !strcmp(v, "imperial");
             else if (!strcmp(n, "DIST_UNIT")) opt_dist_ft = !strcmp(v, "ft") ? 1 : !strcmp(v, "m") ? 0 : -1;
             else if (!strcmp(n, "SPEED_UNIT")) opt_speed_u = !strcmp(v, "ms") ? 0 : !strcmp(v, "kmh") ? 1 : !strcmp(v, "mph") ? 2 : !strcmp(v, "kn") ? 3 : -1;
-            else if (!strcmp(n, "TEMP_UNIT")) opt_temp_f = !strcmp(v, "f") ? 1 : !strcmp(v, "c") ? 0 : -1;
             else if (!strcmp(n, "MESSAGES")) set_messages = atoi(v) != 0;
             else if (!strcmp(n, "BG")) {
                 /* panel shade (key mode): what the see-through part of a panel is mixed with */

@@ -24,7 +24,7 @@ ti = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ti)
 BOOT = 12
 OLD = "--old" in sys.argv
-SOLO_TAR = "0419441c4ac8a09eb54cd307f4e0e301"      # Open Solo 4 for the Solo (with Solo Web Utility 1.3.1), unpacked
+SOLO_TAR = "bd9541ffb79cdb02c6a71dc8e2d6e985"      # Open Solo 4 for the Solo (with Solo Web Utility 1.3.2), unpacked
 CTRL_GZ = "5dc6ebaca3776cd4d23d5384861ac0ae"       # as in update-opensolo.sh
 logging.getLogger("paramiko").addHandler(logging.NullHandler())      # the setup only looks whether a port is open
 logging.getLogger("paramiko").propagate = False
@@ -191,8 +191,9 @@ def run_here():
     ui = Ui()
     print(core.check(), flush=True)
     how, text = core.work(ui, lambda u: core.real_setup(u, Wifi()))
-    same = {d: w.files.get((d, "/log/solo-ng-install/package.tar.gz")) ==
-            open(core.payload()[f], "rb").read() for d, f in (("controller", "controller.tar.gz"), ("solo", "solo.tar.gz"))}
+    same = {"controller": w.files.get(("controller", "/log/solo-ng-install/package.tar.gz")) ==
+            open(core.payload()["controller.tar.gz"], "rb").read(),
+            "solo": ("solo", "/log/solo-ng-install/package.tar.gz") not in w.files}    # nothing goes on the Solo
     ok = how == "done" and text == core.DONE["solo"] + (core.CALIBRATE if OLD else "") and ui.steps == [0, 1, 2, 3, 4, 5, 6] and all(same.values())
     if not ok:
         print("\n".join(ui.lines[-40:]), how, text, ui.steps, same)

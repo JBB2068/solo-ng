@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # make-package.py   (PC, Python 3, run from the repo root)
-# Builds build/out/package/solo-ng-controller-VERSION.tar.gz (and solo-ng-solo-VERSION.tar.gz,
-# the Solo's own half, package/solo/): everything a 3DR Solo
+# Builds build/out/package/solo-ng-controller-VERSION.tar.gz: everything a 3DR Solo
 # controller on Open Solo 4.0.0 needs, with install.sh / uninstall.sh (package/controller/).
 # No radio keys and no personal settings go in; install.sh takes those separately.
 # Built files come from build/out (not in git): bin/ from the WFB-NG build, controller/
@@ -28,7 +27,7 @@ BUILT = {
     "bin/wfb_tun": "build/out/controller/bin/wfb_tun",
     "lib/tun.ko": "build/out/controller/lib/tun.ko",
     "share/solo-ng.fb.gz": "build/out/controller/share/solo-ng.fb.gz",
-    "firmware/artoo_4.0.0-ng2.bin": "build/out/artoo_4.0.0-ng2.bin",
+    "firmware/artoo_4.0.0-ng3.bin": "build/out/artoo_4.0.0-ng3.bin",
     "firmware/artoo_4.0.0.bin": "build/out/controller/firmware/artoo_4.0.0.bin",
 }
 TEXT = {".sh", ".py", ".conf", ".html", ""}
@@ -93,11 +92,6 @@ def main():
         files[f] = Path("package/controller", f).read_bytes()
     files["merge_conf.py"] = merge
     pack("solo-ng-controller", files, BUILT, version)
-
-    files = tracked(Path("target-solo/opt/solo-openipc"))
-    files["install.sh"] = Path("package/solo/install.sh").read_bytes()
-    files["merge_conf.py"] = merge
-    pack("solo-ng-solo", files, {k: v for k, v in BUILT.items() if k.startswith("bin/wfb_") and k != "bin/wfb_tun"}, version)
 
 
 if __name__ == "__main__":

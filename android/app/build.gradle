@@ -13,8 +13,8 @@ android {
         applicationId "com.opensolo.solongsetup"
         minSdk 24
         targetSdk 34
-        versionCode 2
-        versionName "0.1.0"
+        versionCode 3
+        versionName "0.1.1"
         // x86_64 is only for the emulator: gradle -Pabi=x86_64 ...
         ndk { abiFilters project.findProperty("abi") ?: "arm64-v8a" }
     }

@@ -47,9 +47,9 @@ sleep 2; shot 3-end
 adb logcat -d > $out/logcat.txt
 adb logcat -d -s solo-ng:I | tail -n 60
 cat $out/devices.log
-grep -q "END done: Solo-NG is installed on the controller and the Solo" $out/logcat.txt
-grep -q "controller: package of 3537672 bytes" $out/devices.log
-grep -q "solo: package of 1547271 bytes" $out/devices.log
+grep -q "END done: Solo-NG is installed on the controller\." $out/logcat.txt
+grep -q "controller: package of 3531058 bytes" $out/devices.log
+if grep -q "solo: package of" $out/devices.log; then echo "a package went to the Solo"; exit 1; fi
 [ -z "$old" ] || { grep -q "solo: Open Solo 4 images arrived complete, 4 Cube files" $out/devices.log
     echo "Open Solo update in the emulator: PASS"; adb uninstall $app; exit 0; }
 echo "whole setup in the emulator: PASS"

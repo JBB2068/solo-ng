@@ -16,15 +16,15 @@ from pack import md5
 ROOT = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))    # payload/, firmware/, ...
 if os.path.isdir(os.path.join(ROOT, "files")):           # Mac: all of them in one folder of the app
     ROOT = os.path.realpath(os.path.join(ROOT, "files"))
-INTRO = ("This installs Solo-NG on your 3DR Solo controller, and on the Solo if you have one.\n\n"
+INTRO = ("This installs Solo-NG on your 3DR Solo controller, and puts Open Solo 4 on the Solo if it needs it.\n\n"
          "1.  Take the PROPS OFF.\n"
          "2.  Switch on the Solo and the controller, batteries at least half full.\n"
          "3.  %(start)s\n\n"
          "The %(pc)s is offline meanwhile. Only one controller may be switched on.")
 DONE = {
-    "solo": "Solo-NG is installed on the controller and the Solo.\n\n"
-            "Everything starts as a normal Solo. Hold A + B on the controller for 3 seconds to switch to "
-            "Solo-NG, and again to go back.\n\n"
+    "solo": "Solo-NG is installed on the controller.\n\n"
+            "With the Solo it works as a normal Solo controller. With the 5 GHz card fitted it can also fly "
+            "an OpenIPC camera: choose OpenIPC 5 GHz on its settings page (http://10.1.1.1/).\n\n"
             "Before you fly: with the PROPS OFF, check that every stick moves the right way.",
     "camera": "Solo-NG is installed on the controller.\n\n"
               "It uses the radio key that OpenIPC cameras come with, which is public: make your own "
@@ -37,7 +37,7 @@ CARD = ("\n\nThis controller has the original 2.4 GHz Wi-Fi card. An OpenIPC cam
 
 
 def payload():
-    f = {n: os.path.join(ROOT, "payload", n) for n in ("controller.tar.gz", "solo.tar.gz", "cube-info.py",
+    f = {n: os.path.join(ROOT, "payload", n) for n in ("controller.tar.gz", "cube-info.py",
                                                        "full_install.py", "update-opensolo.sh")}
     fw = os.path.join(ROOT, "firmware")
     f["3dr-controller.tar.gz"] = os.path.join(fw, "3dr-controller.tar.gz")

@@ -71,7 +71,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[3])
 import merge_conf as m
 a, b = [dict((k, v) for k, v, c, l in m.parse(p) if k) for p in sys.argv[1:3]]
-bad = [k for k in a if a[k] != b.get(k) and k != "BOOT_MODE"]
+bad = [k for k in a if a[k] != b.get(k) and k not in ("BOOT_MODE", "BOOT_VIDEO")]
 print "%s  every one of its %d values taken over %s" % ("FAIL" if bad else "ok  ", len(a), bad or "")
 EOF
     ok "no shell errors in the settings" "[ -z \"\$(sh $B/etc/openipc.conf 2>&1)\" ]"

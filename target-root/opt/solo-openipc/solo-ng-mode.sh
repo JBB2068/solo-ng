@@ -1,23 +1,18 @@
 #!/bin/sh
 # /opt/solo-openipc/solo-ng-mode.sh
-# Switch the controller AND the paired Solo between stock SoloLink and Solo-NG.
+# Switch the controller between stock SoloLink and Solo-NG with an OpenIPC camera.
 #
-#   solo-ng-mode.sh ng       ask the Solo to switch (it refuses if armed or hot),
-#                            then: stock flight daemons off (runlevel 3, pairing
-#                            paused), WFB-NG video + RC bridge on
-#   solo-ng-mode.sh stock    Solo-NG off, SoloLink AP + pairing back (the Solo
+#   solo-ng-mode.sh ng       A + B in stock mode: camera mode, only with
+#                            VEHICLE=camera and no Solo paired
+#   solo-ng-mode.sh stock    Solo-NG off, SoloLink AP + pairing back (a Solo
 #                            rejoins and the controller goes to runlevel 4)
-#   solo-ng-mode.sh camera   Solo-NG with an OpenIPC camera (VEHICLE=camera): the
-#                            same without asking a Solo; needs a card that can
-#                            tune CAMERA_CHANNEL. "--boot" waits for pair_server first.
-#   solo-ng-mode.sh ng-boot  at power-on (VEHICLE=solo_ng): wait for the Solo to pair,
-#                            then "ng"; gives up after NG_BOOT_WAIT_S
+#   solo-ng-mode.sh camera   Solo-NG with an OpenIPC camera (VEHICLE=camera); needs
+#                            a card that can tune CAMERA_CHANNEL. "--boot" waits
+#                            for pair_server first.
 #   solo-ng-mode.sh status   prints "ng", "camera" or "stock"
 #
-# Triggers: hold A + B for 3 s (bin/mode_watch.py in stock mode, bin/rc_bridge.py
-# in Solo-NG mode, which first asks the Solo over the radio link and only runs
-# "stock" once the Solo has agreed). rc_bridge.py also runs "stock --fallback" when
-# the Solo-NG link has been silent for SWITCH_FALLBACK_S with the vehicle disarmed.
+# Triggers: hold A + B for 3 s (bin/mode_watch.py in stock mode), the settings page's
+# Vehicle "Save and switch now", the HDMI menu, and boot.sh / boot_ask.py at power-on.
 #
 # Never pauses the stick link while the vehicle is armed: "stock" is refused if
 # the last known state is armed. Runtime changes only; nothing under /etc is edited
@@ -33,14 +28,12 @@ echo "=== solo-ng-mode $* $(date)"
 MODE_FLAG=/var/run/solo-openipc-ng     # exists while in Solo-NG mode
 PAIR_STOPPED=/var/run/solo-openipc-pair.stopped
 LOCK=/var/run/solo-openipc-mode.lock
-SOLO_CTL_PORT=${SOLO_CTL_PORT:-5710}
 
 shot() { echo "$1" > $SHOT_FILE; }     # top-bar text while rc_bridge runs
 # Why a switch didn't happen, for the controller screen (bin/mode_watch.py shows it
 # for a few seconds in stock mode). 20 characters at most.
 MSG_FILE=/var/run/solo-openipc-mode.msg
-say() { [ -n "$QUIET" ] && return; echo "$1" | cut -c1-20 > $MSG_FILE; echo "screen: $1"; }
-[ "$2" = --quiet ] && QUIET=1          # ng-boot's retries: only its final result is shown
+say() { echo "$1" | cut -c1-20 > $MSG_FILE; echo "screen: $1"; }
 
 pair_pids() { ps w | grep '[p]air_server.py' | awk '{print $1}'; }
 
@@ -76,6 +69,10 @@ to_ng() {
     fi
     echo "runlevel $(runlevel)"
     touch $MODE_FLAG
+    # mode_watch.py stops bin/stock_menu.py (stock OSD + menu) on the flag; wait for it,
+    # its ports and the HDMI plane are Solo-NG's now
+    i=0
+    while [ $i -lt 8 ] && grep -qs 'stock_menu[.]py' /proc/[0-9]*/cmdline; do sleep 1; i=$((i + 1)); done
     if $BASE/start-video.sh && $BASE/start-rc.sh --restart-stm32; then
         [ -e $CAMERA_FLAG ] && echo "Solo-NG mode (camera)" || echo "Solo-NG mode"
         if [ -e $CAMERA_FLAG ] && [ -e /var/run/solo-openipc-flash-camera ]; then
@@ -96,45 +93,18 @@ status)
 
 ng)
     [ -e $MODE_FLAG ] && { echo "already in Solo-NG mode"; exit 0; }
+    # The 3DR Solo only flies on stock SoloLink (WFB-NG with the Solo was deleted
+    # on 2026-12-13). A + B starts camera mode, but only with VEHICLE=camera (with
+    # solo / ask, A + B is just the stock pairing gesture) and never while a Solo
+    # is paired (its stick link must not be dropped).
     SOLO=$(cat /var/run/solo.ip 2>/dev/null)
-    if [ -z "$SOLO" ] || [ "$SOLO" = 127.0.0.1 ]; then
-        # VEHICLE=camera: A + B with no Solo starts camera mode. Not with
-        # VEHICLE=solo, where A + B is also the stock pairing gesture.
-        [ "${VEHICLE:-solo}" = camera ] && { rmdir $LOCK; exec sh $0 camera; }
-        echo "no Solo paired (/var/run/solo.ip='$SOLO')"; say "No Solo paired"; exit 1
+    if [ -n "$SOLO" ] && [ "$SOLO" != 127.0.0.1 ]; then
+        echo "a Solo is paired ($SOLO): staying in stock mode"; say "Solo paired: Stock"; exit 1
     fi
-    if ! card_can_tune; then
-        echo "the Wi-Fi card can't tune CHANNEL=$CHANNEL"; say "Card can't use ch$CHANNEL"; exit 1
+    if [ "${VEHICLE:-solo}" = camera ]; then
+        rmdir $LOCK; exec sh $0 camera
     fi
-    # Ask the Solo first: it checks armed state and temperature, and that its
-    # channel, link_id and drone.key match ours (the phone page can sync them),
-    # answers, then switches itself (bin/air_ctl.py on the Solo).
-    DKEY=$(dirname $KEY)/drone.key
-    KMD5=$(md5sum $DKEY 2>/dev/null | awk '{print $1}')
-    ANS=$(python - "$SOLO" $SOLO_CTL_PORT "$CHANNEL" "$LINK_ID" "${KMD5:--}" <<'EOF'
-import socket, sys
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-s.settimeout(1.0)
-msg = "SOLO-NG ng %s %s %s" % tuple(sys.argv[3:6])
-for i in range(15):
-    s.sendto(msg, (sys.argv[1], int(sys.argv[2])))
-    try:
-        d, a = s.recvfrom(256)
-    except socket.timeout:
-        continue
-    if a[0] == sys.argv[1] and d.startswith("SOLO-NG "):
-        print d[8:]
-        sys.exit(0)
-print "no answer"
-EOF
-)
-    echo "Solo says: $ANS"
-    case "$ANS" in
-    ok*) ;;
-    "no answer") say "Solo not answering"; exit 1 ;;
-    *) say "Solo: $ANS"; exit 1 ;;
-    esac
-    to_ng ;;
+    echo "VEHICLE=${VEHICLE:-solo}: A + B does nothing"; exit 1 ;;
 
 camera)
     # OpenIPC camera (Sphere Link) instead of a Solo: nothing to ask, and no
@@ -155,25 +125,6 @@ camera)
     touch $CAMERA_FLAG
     to_ng ;;
 
-ng-boot)
-    # VEHICLE=solo_ng (or "WFB-NG 2.4 GHz" picked at power-on): let the stock pairing
-    # find the Solo, then do what A + B does. Retries until NG_BOOT_WAIT_S (180) has
-    # passed; if the Solo never agrees, the controller simply stays a stock 3DR controller.
-    rmdir $LOCK; trap - EXIT      # each "ng" try takes the lock itself
-    t0=$(date +%s)
-    while [ $(( $(date +%s) - t0 )) -lt ${NG_BOOT_WAIT_S:-180} ]; do
-        [ -e $MODE_FLAG ] && { echo "ng-boot: in Solo-NG mode"; exit 0; }
-        SOLO=$(cat /var/run/solo.ip 2>/dev/null)
-        if [ -n "$SOLO" ] && [ "$SOLO" != 127.0.0.1 ]; then
-            sh $0 ng --quiet && { echo "ng-boot: switched after $(( $(date +%s) - t0 )) s"; exit 0; }
-            exec >>$LOG_DIR/solo-ng-mode.log 2>&1
-        fi
-        sleep 5
-    done
-    echo "ng-boot: no switch within ${NG_BOOT_WAIT_S:-180} s, staying in stock mode"
-    say "No WFB-NG: Stock"
-    exit 1 ;;
-
 stock)
     if vehicle_armed; then
         echo "REFUSED: vehicle armed (last known state)"; exit 2
@@ -181,5 +132,5 @@ stock)
     to_stock ;;
 
 *)
-    echo "usage: $0 ng|ng-boot|camera|stock|status"; exit 1 ;;
+    echo "usage: $0 ng|camera|stock|status"; exit 1 ;;
 esac

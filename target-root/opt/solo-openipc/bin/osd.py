@@ -19,18 +19,16 @@
 # Inputs:
 #   - MAVLink (v1/v2) on UDP 127.0.0.1:OSD_PORT: rc_bridge.py copies the WFB
 #     telemetry downlink there. HEARTBEAT, SYS_STATUS, GPS_RAW_INT,
-#     GLOBAL_POSITION_INT, VFR_HUD, HOME_POSITION, STATUSTEXT and
-#     NAMED_VALUE_FLOAT "CPU_TEMP" (the Solo's mav_serial.py) are used.
+#     GLOBAL_POSITION_INT, VFR_HUD, HOME_POSITION and STATUSTEXT are used.
 #   - Video link quality: the last PKT / RX_ANT lines of wfb_rx-video.log.
 #
 # Look (etc/openipc.conf, re-read when the file changes, no restart needed):
 #   OSD_TEXT_SIZE   s | m | l            (16x28, 20x36, 24x45 px cells)
 #   OSD_BG          none | dark | grey | blue   box colour behind the text
 #   OSD_BG_OPACITY  0..100               % of box pixels (dithered over the video)
-#   OSD_UNITS       metric | imperial    default for the three below
+#   OSD_UNITS       metric | imperial    default for the two below
 #   OSD_DIST_UNIT   m | ft               altitude, home distance, climb rate
 #   OSD_SPEED_UNIT  ms | kmh | mph | kn  ground speed (metric default m/s, as hdmi_osd)
-#   OSD_TEMP_UNIT   c | f                Solo CPU temperature
 #
 #   osd.py            run (start-video.sh starts it when OSD=1)
 #   osd.py --demo     draw changing sample values, no MAVLink needed
@@ -58,7 +56,7 @@ CONF = "/opt/solo-openipc/etc/openipc.conf"
 DEFAULTS = {"OSD_PORT": "14650", "TARGET_SYSID": "1", "LOG_DIR": "/log/solo-openipc",
             "SPLASH": "/opt/solo-openipc/share/solo-ng.fb.gz", "OSD_MARGIN": "40",
             "OSD_UNITS": "metric", "OSD_DIST_UNIT": "", "OSD_SPEED_UNIT": "",
-            "OSD_TEMP_UNIT": "", "OSD_TEXT_SIZE": "m", "OSD_BG": "dark",
+            "OSD_TEXT_SIZE": "m", "OSD_BG": "dark",
             "OSD_BG_OPACITY": "50"}
 
 # linux/fb.h
@@ -139,7 +137,6 @@ class Style(object):
         imperial = (cfg.get("OSD_UNITS") or "").lower() == "imperial"
         self.dist_u = pick("OSD_DIST_UNIT", ("m", "ft"), "ft" if imperial else "m")
         self.speed_u = pick("OSD_SPEED_UNIT", ("kmh", "ms", "mph", "kn"), "mph" if imperial else "ms")
-        self.temp_u = pick("OSD_TEMP_UNIT", ("c", "f"), "f" if imperial else "c")
         self.size = pick("OSD_TEXT_SIZE", ("s", "m", "l"), "m")
         bg = pick("OSD_BG", ("none", "dark", "grey", "blue"), "dark")
         try:
@@ -170,11 +167,6 @@ class Style(object):
             return "%.1f" % ms, "m/s"
         f, u = {"kmh": (3.6, "km/h"), "mph": (2.23694, "mph"), "kn": (1.94384, "kn")}[self.speed_u]
         return "%d" % (ms * f), u
-
-    def temperature(self, c):
-        if self.temp_u == "f":
-            return "%d" % (c * 9 / 5.0 + 32), DEG + "F"
-        return "%d" % c, DEG + "C"
 
 
 # ------------------------------------------------------------------ framebuffer
@@ -464,8 +456,6 @@ class Vehicle(object):
         self.msg = None
         self.msg_t = 0.0
         self.msg_sev = 6
-        self.cpu_temp = None    # Solo i.MX6 deg C (NAMED_VALUE_FLOAT CPU_TEMP)
-        self.cpu_temp_t = 0.0
         self.buf = ""
 
     def feed(self, data):
@@ -547,11 +537,6 @@ class Vehicle(object):
             lat, lon = struct.unpack_from("<ii", p)
             if lat or lon:
                 self.home = (lat / 1e7, lon / 1e7)
-        elif msgid == 251:  # NAMED_VALUE_FLOAT: the Solo's CPU temperature (mav_serial.py)
-            p = p.ljust(18, "\0")
-            val = struct.unpack_from("<f", p, 4)[0]
-            if p[8:18].split("\0", 1)[0] == "CPU_TEMP":
-                self.cpu_temp, self.cpu_temp_t = val, now
         elif msgid == 253:  # STATUSTEXT
             p = p.ljust(51, "\0")
             self.msg_sev = ord(p[0])
@@ -637,7 +622,6 @@ class Screen(object):
         top, bottom = m, fb.h - m - ch
         self.mode = Widget(p, m, top, 26)
         self.link = Widget(p, fb.w - m - 24 * cw, top, 24, "right")
-        self.temp = Widget(p, m, top + lh, 12)
         self.batt = Widget(p, m, bottom, 20)
         self.gps = Widget(p, fb.w - m - 9 * cw, bottom, 9, "right")
         between = cols - 20 - 9 - 2            # cells between battery and GPS
@@ -650,7 +634,7 @@ class Screen(object):
             msg_y = bottom - 3 * lh
         msg_chars = min(44, cols)
         self.msg = Widget(p, m + (cols - msg_chars) // 2 * cw, msg_y, msg_chars, "center")
-        self.widgets = (self.mode, self.link, self.temp, self.batt, self.gps, self.mid, self.msg)
+        self.widgets = (self.mode, self.link, self.batt, self.gps, self.mid, self.msg)
         self.cols, self.cw, self.ch = cols, cw, ch
 
     def invalidate(self):
@@ -669,16 +653,6 @@ class Screen(object):
             self.mode.set([(veh.mode or "?", WHITE), ("  ", WHITE),
                            (" ARMED " if veh.armed else " DISARMED ", WHITE,
                             PILL_RED if veh.armed else PILL_GREEN)])
-
-        # Solo CPU temperature: the i.MX6 throttles at 85 C, the Solo goes back
-        # to stock at 96 C (air_ctl.py heat guard), the kernel shuts down at 100 C.
-        if veh.cpu_temp is not None and now - veh.cpu_temp_t < 6.0:
-            t = veh.cpu_temp
-            col = WHITE if t < 85 else (AMBER if t < 93 else RED)
-            v, u = st.temperature(t)
-            self.temp.set([(I_TEMP, ACCENT if t < 85 else col), (" CPU ", DIM), (v, col), (u, DIM)])
-        else:
-            self.temp.set(None)
 
         # Video link: best antenna RSSI, FEC-recovered and lost packets per second.
         if now - link.t > 3.0:
@@ -759,7 +733,6 @@ def demo_values(veh, link, now, t0):
     if int(k) % 20 < 6:
         veh.msg, veh.msg_t, veh.msg_sev = "Demo: Solo-NG OSD", now, 6
     link.rssi, link.fec, link.lost, link.t = -48 - int(k % 30), int(k) % 4, int(k / 13) % 2, now
-    veh.cpu_temp, veh.cpu_temp_t = 80 + (k % 60) / 4.0, now
 
 
 # ------------------------------------------------------------------ main
@@ -793,9 +766,9 @@ def main():
         sock.setblocking(0)
         veh = Vehicle(int(cfg["TARGET_SYSID"]))
         link = LinkStats(cfg["LOG_DIR"] + "/wfb_rx-video.log")
-        log("osd up: mavlink udp %s, %d cols of %dx%d, units %s/%s/%s, box %d/16"
+        log("osd up: mavlink udp %s, %d cols of %dx%d, units %s/%s, box %d/16"
             % (cfg["OSD_PORT"], scr.cols, scr.cw, scr.ch, scr.style.dist_u, scr.style.speed_u,
-               scr.style.temp_u, scr.style.level))
+               scr.style.level))
         next_draw = 0.0
         next_alpha = 0.0
         t0 = time.time()
@@ -839,9 +812,8 @@ def main():
                     else:
                         scr = new
                         fb.set_video(fb.video, force=True)   # wipe the old layout
-                        log("OSD settings changed: text %s, units %s/%s/%s, box %d/16"
-                            % (scr.style.size, scr.style.dist_u, scr.style.speed_u, scr.style.temp_u,
-                               scr.style.level))
+                        log("OSD settings changed: text %s, units %s/%s, box %d/16"
+                            % (scr.style.size, scr.style.dist_u, scr.style.speed_u, scr.style.level))
 
             if demo:
                 demo_values(veh, link, now, t0)

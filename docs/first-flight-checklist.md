@@ -14,7 +14,7 @@ Each stage has a pass condition; don't move on until it passes. Settings referen
 ## Stage 1: fit the card (controller off)
 
 1. Power off the controller, swap the miniPCIe card for the WLE200NX, connect both antenna leads.
-2. Power on, join `SoloLink_XXXXXX` (the AP still starts: `BOOT_VIDEO=0`), SSH in:
+2. Power on, join `SoloLink_XXXXXX`, SSH in:
    ```sh
    iw phy phy0 info | grep -E '5805|5745|5825'    # channel 161 = 5805 MHz, must not say "disabled"
    iw list | grep -A 8 'Supported interface modes' | grep monitor
@@ -43,7 +43,7 @@ Each stage has a pass condition; don't move on until it passes. Settings referen
    ```sh
    nohup sh -c '/opt/solo-openipc/start-video.sh && /opt/solo-openipc/start-rc.sh' >/dev/null 2>&1 &
    ```
-   (or set `BOOT_VIDEO=1` on the phone page and reboot).
+   (or set **At power-on** to OpenIPC camera on the phone page and reboot).
 2. Pass, telemetry down: the controller's small screen leaves the "Solo-NG GS" idle screen and shows the vehicle
    (battery, GPS); the HDMI OSD shows flight mode, DISARMED, battery, GPS.
 3. Pass, sticks up: in a GCS connected to the FC by USB (Mission Planner, Radio Calibration / RC bars), moving each Solo
@@ -75,4 +75,3 @@ Each stage has a pass condition; don't move on until it passes. Settings referen
 
 - Record RSSI / FEC / lost numbers, bitrate and MCS in `PROGRESS.md`.
 - Step bitrate/MCS up one row at a time (`air-unit-settings.md` section 5).
-- Set `BOOT_VIDEO=auto` on the phone page so the controller goes straight to video when the 5 GHz card is fitted.

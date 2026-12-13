@@ -3,7 +3,7 @@
 A small web page served by the controller: `http://10.1.1.1/`, opened from a phone joined to the controller's
 SoloLink Wi-Fi (`SoloLink_XXXXXX`, WPA2).
 
-Most of these settings, plus the Solo's video settings and ArduPilot parameters, can also be changed in Solo-NG mode
+Most of these settings, plus the camera's settings and ArduPilot parameters, can also be changed in Solo-NG mode
 without pausing video, from the HDMI settings menu (Preset 1 click, `hdmi-menu.md`).
 
 ## Sharing the single Wi-Fi card: settings mode
@@ -18,7 +18,7 @@ the phone page and SSH) is down. **Settings mode** swaps the card back:
 | Video, RC uplink, telemetry | running | paused (the radio `wfb_tx`/`wfb_rx` are stopped) |
 | Sticks bridge, controller screen | running | running; top bar shows `Settings 10.1.1.1` |
 
-Without the 5 GHz card (today) or with `BOOT_VIDEO=0` there is no video to pause: the AP is always up and the page is
+Outside camera mode there is no video to pause: the AP is always up and the page is
 always reachable. Leaving settings mode then just clears the top-bar text. Settings mode is not kept over a reboot.
 
 **Settings mode is refused while the vehicle is armed**, because it would stop the RC override uplink. The bridge keeps
@@ -42,46 +42,15 @@ All values are checked against a whitelist on the controller before anything is 
 
 | Section | Settings (`openipc.conf`) | Takes effect |
 |---|---|---|
-| Radio link | `CHANNEL` (1-13 for the stock 2.4 GHz cards, 36-48, 149-165), `BANDWIDTH`, `LINK_ID`, uplink `MAV_MCS`, `MAV_FEC_K/N` | on "Back to video" (video and radio restart) |
+| Vehicle | `VEHICLE` (OpenIPC 5 GHz, Stock SoloLink, Ask at bootup; `vehicle-choice.md`), `CAMERA_CHANNEL` | at the next power-on, or "Save and switch now" |
+| Radio link | `BANDWIDTH`, `LINK_ID`, uplink `MAV_MCS`, `MAV_FEC_K/N`, telemetry copies `MAV_GCS_FWD` (up to 4 `ip:port`) | on "Back to video" (video and radio restart) |
 | Sticks | `RC_MAP` (source per channel), `RC_REVERSE`, `RC_TRIM`, `RC_SCALE`, `RC_RATE_HZ`, `MODE_BUTTONS` (an ArduCopter mode or FLTMODE slot for press / short hold / long hold of Fly, Home, Pause, A, B) | on Save (the bridge restarts within ~1 s) |
-| Screen and power | `IDLE_SCREEN`, `IDLE_TEXT`, `IDLE_SLEEP_MIN`, `BOOT_VIDEO`, `SETTINGS_PIN` | on Save, `BOOT_VIDEO` at the next boot |
+| Screen and power | `IDLE_SCREEN`, `IDLE_TEXT`, `IDLE_SLEEP_MIN`, `DVR_AUTO_ARM`, A/B labels `BUTTON_LABEL_A/B` (flight screen, 19 chars), HDMI menu button `MENU_BUTTON` (Preset 1, Preset 2 or Camera long hold), `SETTINGS_PIN` | on Save (bridge settings when the sticks restart) |
 | Keys | download `gs.key` / `drone.key`, upload `gs.key` (64 bytes; the controller's now-stale `drone.key` is removed), generate a new pair (`wfb_keygen`) | at the next video start |
-| Solo (air side) | the Solo's `CHANNEL`, `BANDWIDTH`, `LINK_ID` and `drone.key` (copied from the controller), and its `VIDEO`, `VIDEO_BITRATE`, `VIDEO_GOP`, `VIDEO_FEC_K/N`, `INJECT_RATE`, `TXPOWER_MBM` (`etc/air.conf` on the Solo) | at the Solo's next switch to Solo-NG |
 | Air unit | read-only snippet of the matching `wfb.yaml` / `wfb.conf` / majestic lines | copy to the air unit |
 
 Video bitrate, resolution, codec and downlink MCS live on the air unit, so the page only shows what to set there.
 Replaced keys are kept in `/opt/solo-openipc/keys/old-<date>-<time>/`.
-
-### The Solo (A + B switch, `solo-ng-switch.md`)
-
-In Solo (stock) mode the paired Solo is on the same Wi-Fi, so the page talks to its `bin/air_ctl.py` (UDP 5710; the Solo
-answers only 10.1.1.1). The "Solo (air side)" section shows its mode, armed state, CPU temperature, and whether its
-channel, bandwidth, link_id and `drone.key` match the controller's. Saving a changed channel, bandwidth or link_id, or
-generating a new key pair, copies it to the Solo at once. "Copy link settings and key" does that by hand, and
-"Save to Solo" also writes the Solo-only video settings. The Solo checks every value against its own whitelist, refuses
-while armed or in Solo-NG mode, keeps `etc/air.conf.bak-web`, and keeps replaced keys in `keys/old-<date>-<time>/`.
-The A + B switch also sends the controller's channel, link_id and `drone.key` md5, and the Solo refuses
-("refused mismatch ...") when they differ, instead of switching into a link that can't work. In Solo-NG mode the Solo is
-off the Wi-Fi, so this section shows "not reachable".
-
-### Video link: latency ↔ range slider
-
-Five steps for the Solo as the air side (stock 2.4 GHz cards). "Apply to Solo and controller" sends the Solo's part first
-(through `air_ctl.py`, so Solo mode with the Solo paired, not armed) and only then writes the controller's part, so the
-controller's `FEC_START` always matches the Solo's `VIDEO_FEC_K/N`. The step is stored as `LINK_PROFILE`; changing one of
-those Solo values by hand sets it to "" (custom). Applies at the next A + B switch.
-
-| Step | Solo `INJECT_RATE` | `VIDEO_BITRATE` | FEC start (Solo k/n, controller `FEC_START`) | Adaptive range (`FEC_LEVELS`) | Solo `VIDEO_TX_RCVBUF` |
-|---|---|---|---|---|---|
-| 1 Lowest latency | 36 Mbps | 3.0 Mbps | 8/10 | 8/9 - 8/12 | 256 KB |
-| 2 Low latency | 24 | 3.0 | 8/10 | 8/9 - 8/14 | 512 KB |
-| 3 Balanced (default) | 24 | 2.5 | 8/12 | 8/9 - 8/14 | 1 MB |
-| 4 Long range | 12 | 2.0 | 8/12 | 8/10 - 8/16 | 1 MB |
-| 5 Longest range | 6 | 1.2 | 8/14 | 8/12 - 8/16 | 1 MB |
-
-A slower radio rate gains sensitivity (range) but takes more airtime per packet, so bitrate drops with it to keep the
-airtime share about the same. The RC / telemetry uplink is not part of the slider: it always stays on its most robust
-settings. Step 3 is what was bench-tested (190-260 ms, `video-latency.md`); the others are untested starting points.
 
 Status (every 2 s): mode, 5 GHz card present, live stick values, bridge and idle-screen state, last video-link packet /
 FEC / RSSI numbers from `wfb_rx`, telemetry packets, temperature, uptime, key fingerprints.
@@ -92,8 +61,6 @@ FEC / RSSI numbers from `wfb_rx`, telemetry packets, temperature, uptime, key fi
   per browser session (`X-PIN` header).
 - Answers only on the AP address (`SETTINGS_IP`, default 10.1.1.1) and 127.0.0.1.
 - Never edits `/etc` and never restarts stock services; it only runs `settings-mode.sh` and `wfb_keygen`.
-- The Solo trusts the controller's address (10.1.1.1) on the WPA2 SoloLink Wi-Fi, the same boundary as the page.
-  `drone.key` crosses that Wi-Fi once per sync.
 
 ## Files
 
