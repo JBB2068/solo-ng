@@ -60,6 +60,12 @@ with `RC2_REVERSED` 0, so the two modes now send opposite values on Jon's contro
 to move opposite to the stick** (stick forward = below 1500); that is expected
 (<https://ardupilot.org/planner/docs/common-radio-control-calibration.html>).
 
+Other button actions (2026-12-14, Jon): besides a flight mode or slot, any trigger can be `GEAR_UP` / `GEAR_DOWN`
+(MAV_CMD_AIRFRAME_CONFIGURATION), `GRIPPER_OPEN` / `GRIPPER_CLOSE` (MAV_CMD_DO_GRIPPER), `GIMBAL_LOCK` (toggles
+DO_MOUNT_CONTROL retract / RC targeting), `SERVO5_LOW` .. `SERVO10_HIGH` (DO_SET_SERVO 1000 / 1500 / 2000) or
+`RC5_LOW` .. `RC8_HIGH` (that RC override channel held at 1000 / 1500 / 2000 until another button changes it, for
+RCn_OPTION switches). Same list for planes (`PLANE_MODE_BUTTONS`).
+
 Flight mode buttons (`MODE_BUTTONS`): Fly, Home (`rtl`), Pause (`loiter`), A and B each have three triggers, read from the
 STM32's button events (OpenSolo `artoo/src/button.h`):
 

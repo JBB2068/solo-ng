@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tarfile
@@ -33,6 +34,8 @@ BASE = "/opt/solo-openipc"
 CONF = BASE + "/etc/openipc.conf"
 KEYDIR = BASE + "/keys"
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "bin"))
+import solo_holds      # stock mode: the Solo's A / B click and hold settings
 RC_STATUS = "/var/run/solo-openipc-rc.status"
 SETTINGS_FLAG = "/var/run/solo-openipc-settings"
 NG_FLAG = "/var/run/solo-openipc-ng"         # solo-ng-mode.sh: exists in Solo-NG mode
@@ -64,8 +67,16 @@ COPTER_MODES = ["STABILIZE", "ACRO", "ALT_HOLD", "AUTO", "GUIDED", "LOITER", "RT
 PLANE_MODES = ["MANUAL", "CIRCLE", "STABILIZE", "TRAINING", "ACRO", "FBWA", "FBWB", "CRUISE",
                "AUTOTUNE", "AUTO", "RTL", "LOITER", "TAKEOFF", "AVOID_ADSB", "GUIDED",
                "QSTABILIZE", "QHOVER", "QLOITER", "QLAND", "QRTL", "QAUTOTUNE", "QACRO", "THERMAL"]
-MODE_VALUES = [""] + COPTER_MODES + ["slot%d" % i for i in range(1, 7)]
-PLANE_MODE_VALUES = [""] + PLANE_MODES + ["slot%d" % i for i in range(1, 7)]
+# Other button actions (bin/rc_bridge.py AUX_ACTIONS): landing gear, gripper, gimbal lock,
+# servo 5-10 and RC override channel 5-8 low / mid / high.
+AUX_OPTS = [("GEAR_UP", "Gear up"), ("GEAR_DOWN", "Gear down"), ("GRIPPER_OPEN", "Gripper open"),
+            ("GRIPPER_CLOSE", "Gripper close"), ("GIMBAL_LOCK", "Gimbal lock (toggle)")] + \
+           [("SERVO%d_%s" % (n, l), "Servo %d %s" % (n, l.lower())) for n in range(5, 11)
+            for l in ("LOW", "MID", "HIGH")] + \
+           [("RC%d_%s" % (n, l), "RC%d %s" % (n, l.lower())) for n in range(5, 9)
+            for l in ("LOW", "MID", "HIGH")]
+MODE_VALUES = [""] + COPTER_MODES + ["slot%d" % i for i in range(1, 7)] + [v for v, _ in AUX_OPTS]
+PLANE_MODE_VALUES = [""] + PLANE_MODES + ["slot%d" % i for i in range(1, 7)] + [v for v, _ in AUX_OPTS]
 # HDMI OSD look. OSD_STYLE panels = bin/hdmi_osd (SoloWebUtility2's overlay),
 # classic = bin/osd.py; both re-read openipc.conf within 2 s ("" = from OSD_UNITS).
 # OSD and OSD_STYLE take effect at the next Solo-NG start.
@@ -484,6 +495,25 @@ def vehicle_armed():
 ARMED_MSG = "vehicle is armed: the stick link can't be paused. Disarm first."
 
 
+CAL_ACTIONS = ("level", "accel", "mag", "next", "cancel", "reboot")
+
+
+def calib_query(action="status"):
+    """Ask menu.py (bin/calib.py inside it) on CAL_PORT: "cal <action>" -> its JSON view.
+    menu.py is the one MAVLink client on the controller in both modes."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(1.5)
+    try:
+        s.sendto("cal %s" % action, ("127.0.0.1", int(read_conf().get("CAL_PORT", "14673"))))
+        return json.loads(s.recv(4096))
+    except (socket.error, ValueError):
+        return {"ok": False, "present": False, "busy": False, "state": "idle", "msg": "",
+                "error": "calibration not available: the HDMI menu helper is not running "
+                         "(MENU=1, and a vehicle connected)"}
+    finally:
+        s.close()
+
+
 def run_bg(args):
     """Run a Solo-NG script detached, after this response has gone out."""
     devnull = open(os.devnull, "w")
@@ -584,6 +614,16 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
         elif path == "/api/settings":
             if self.pin_ok():
                 self.reply(200, settings_view(read_conf()))
+        elif path == "/api/calib":
+            if self.pin_ok():
+                self.reply(200, calib_query())
+        elif path == "/api/solo_buttons":
+            # stock mode: A / B click (shotmanager) and short / long hold (extSettings.conf)
+            if self.pin_ok():
+                vals, err = solo_holds.get_all()
+                self.reply(200, {"values": vals, "error": err,
+                                 "options": [[v, n] for v, n in solo_holds.SOLO_BTN_OPTS],
+                                 "hold_options": [[v, n] for v, n in solo_holds.SOLO_HOLD_OPTS]})
         elif path == "/api/dvr":
             if self.pin_ok():
                 self.reply(200, dvr_list())
@@ -671,6 +711,14 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
                         res["switch"] = "already in that mode"
                     log("vehicle switch: %s" % res["switch"])
                 self.reply(200, res)
+            elif path == "/api/calib":
+                # ArduPilot calibration (bin/calib.py via menu.py). It refuses while armed itself.
+                action = choice(json.loads(self.body() or "{}").get("action"), CAL_ACTIONS, "action")
+                if action not in ("next", "cancel") and vehicle_armed():
+                    self.reply(409, {"error": "vehicle is armed: disarm first"})
+                    return
+                r = calib_query(action)
+                self.reply(200 if r.get("ok") else 409, r)
             elif path in ("/api/dvr/delete", "/api/tlog/delete"):
                 d = json.loads(self.body() or "{}")
                 name = str(d.get("name") or "")
@@ -693,6 +741,16 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
                         return
                     os.unlink(p)
                     self.reply(200, {"ok": True, "deleted": 1})
+            elif path == "/api/solo_buttons":
+                d = json.loads(self.body() or "{}")
+                if not isinstance(d, dict) or not d:
+                    raise Bad("nothing to save")
+                try:
+                    vals, err = solo_holds.set_all(dict((str(k), str(v)) for k, v in d.items()))
+                except (ValueError, solo_holds.SoloError, socket.error, struct.error), e:
+                    raise Bad("not saved: %s" % e)
+                log("Solo buttons saved: %s" % ", ".join(sorted(d)))
+                self.reply(200, {"ok": True, "values": vals, "error": err})
             elif path == "/api/apply":
                 # restart the bridge with the saved RC / screen settings
                 if vehicle_armed():

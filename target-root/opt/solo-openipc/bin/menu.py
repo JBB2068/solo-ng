@@ -33,6 +33,7 @@ import struct
 import subprocess
 import sys
 import time
+import threading
 
 BASE = "/opt/solo-openipc"
 CONF = BASE + "/etc/openipc.conf"
@@ -44,66 +45,17 @@ except (ImportError, SyntaxError):
     ss = None      # Python 3 previews pass their own (scripts/host/hdmi-menu-preview.py)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import camera as cam      # OpenIPC camera settings over the IP tunnel (bin/camera.py)
+import calib              # ArduPilot IMU / compass calibration (bin/calib.py)
+import solo_holds         # stock mode: A / B holds in the Solo's extSettings.conf
 
 CAMERA_FLAG = "/var/run/solo-openipc-camera"
 # --stock: run by bin/stock_menu.py in Solo (stock SoloLink) mode: only the pages that
 # work there (OSD look, Controller, ArduPilot parameters, Status).
 STOCK = "--stock" in sys.argv
 
-# Stock mode: the A / B buttons are the Solo's shotmanager settings (what the Solo app
-# sets): SOLO_MESSAGE_GET/SET_BUTTON_SETTING (5 / 6) on its app port, TCP 5507,
-# <II type, length> + <iiii button, event, shot, mode>. Stored in the Solo's
-# /etc/shotmanager.conf. Value here: "s<shot>" or "m<ArduCopter mode>".
-SHOT_PORT = 5507
-SOLO_BTN = {"SOLO_BTN_A": 4, "SOLO_BTN_B": 5}
-SOLO_BTN_OPTS = [("m-1", "Nothing"), ("m5", "Loiter (FLY)"), ("m2", "Alt hold (manual)"),
-                 ("m16", "Position hold"), ("m0", "Stabilize"), ("m13", "Sport"), ("m11", "Drift"),
-                 ("m17", "Brake"), ("m3", "Auto"), ("m6", "RTL"), ("m21", "Smart RTL"), ("m9", "Land"),
-                 ("s1", "Orbit shot"), ("s2", "Cable cam shot"), ("s6", "Multipoint cable cam"),
-                 ("s3", "Zip line shot"), ("s7", "Pano shot"), ("s8", "Rewind shot"),
-                 ("s9", "Transect shot"), ("s10", "Return home shot")]
-
-
-def solo_buttons(values=None, timeout=2.0):
-    """Read (and first write, values: {key: "s1"...}) the Solo's A / B settings.
-    Returns {key: value} as read back, or raises socket.error."""
-    try:
-        ip = open("/var/run/solo.ip").read().strip()
-    except IOError:
-        raise socket.error("no Solo paired")
-    s = socket.create_connection((ip, SHOT_PORT), timeout)
-    try:
-        if values:
-            for k, v in values.items():
-                shot, mode = (int(v[1:]), -1) if v[0] == "s" else (-1, int(v[1:]))
-                s.sendall(struct.pack("<IIiiii", 6, 16, SOLO_BTN[k], 2, shot, mode))
-            time.sleep(0.3)
-        out, buf = {}, b""
-        for k in SOLO_BTN:
-            s.sendall(struct.pack("<IIiiii", 5, 16, SOLO_BTN[k], 2, 0, 0))
-        end = time.time() + timeout
-        while len(out) < len(SOLO_BTN) and time.time() < end:
-            s.settimeout(max(0.05, end - time.time()))
-            try:
-                d = s.recv(4096)
-            except socket.timeout:
-                break
-            if not d:
-                break
-            buf += d
-            while len(buf) >= 8:
-                typ, ln = struct.unpack("<II", buf[:8])
-                if len(buf) < 8 + ln:
-                    break
-                body, buf = buf[8:8 + ln], buf[8 + ln:]
-                if typ == 5 and ln == 16:
-                    b, e, shot, mode = struct.unpack("<iiii", body)
-                    for k, bid in SOLO_BTN.items():
-                        if bid == b:
-                            out[k] = ("s%d" % shot) if shot >= 0 else ("m%d" % mode)
-        return out
-    finally:
-        s.close()
+# Stock mode: the Solo's A / B settings (clicks over shotmanager's app port, holds in its
+# extSettings.conf): bin/solo_holds.py, shared with the phone page.
+from solo_holds import SOLO_BTN, SOLO_BTN_OPTS, SOLO_HOLD_OPTS, solo_buttons
 
 
 RC_STATUS = "/var/run/solo-openipc-rc.status"
@@ -111,7 +63,7 @@ RC_STATUS = "/var/run/solo-openipc-rc.status"
 DEFAULTS = {"MENU_PORT": "14670", "MENU_CTL_PORT": "14671", "MENU_MAV_PORT": "14672",
             "OSD_EXTRAS_PORT": "14591", "MAV_UPLINK_PORT": "14560", "GCS_SYSID": "255",
             "GCS_COMPID": "190", "TARGET_SYSID": "1", "MENU_INVERT_Y": "0",
-            "LOG_DIR": "/log/solo-openipc"}
+            "LOG_DIR": "/log/solo-openipc", "CAL_PORT": "14673"}
 
 VISIBLE = 9               # rows on screen (hdmi_osd draws up to 11)
 STICK_ON = 330            # us from centre: a stick "press"
@@ -147,8 +99,8 @@ def x25(data, crc=0xFFFF):
     return crc
 
 
-CRC_EXTRA = {0: 50, 22: 220, 77: 143, 110: 84, 251: 170, 252: 44}
-MSG_LEN = {0: 9, 22: 25, 77: 3, 110: 254, 251: 18, 252: 18}      # full payload length (v2 trims zeros)
+CRC_EXTRA = {0: 50, 22: 220, 76: 152, 77: 143, 110: 84, 191: 92, 192: 36, 251: 170, 252: 44, 253: 83}
+MSG_LEN = {0: 9, 22: 25, 76: 33, 77: 3, 110: 254, 191: 27, 192: 44, 251: 18, 252: 18, 253: 51}      # full payload length (v2 trims zeros)
 
 
 class Mav(object):
@@ -375,6 +327,16 @@ PLANE_MODE_NAMES = ["MANUAL", "CIRCLE", "STABILIZE", "TRAINING", "ACRO", "FBWA",
                     "QSTABILIZE", "QHOVER", "QLOITER", "QLAND", "QRTL", "QAUTOTUNE", "QACRO", "THERMAL"]
 PLANE_MODE_OPTS = [("", "Nothing")] + [(m, m.replace("_", " ")) for m in PLANE_MODE_NAMES] + \
                   [("slot%d" % i, "Mode slot %d" % i) for n, i in enumerate(range(1, 7))]
+# Other button actions (bin/rc_bridge.py AUX_ACTIONS): landing gear, gripper, gimbal lock,
+# servo 5-10 and RC override channel 5-8 low / mid / high.
+AUX_OPTS = [("GEAR_UP", "Gear up"), ("GEAR_DOWN", "Gear down"), ("GRIPPER_OPEN", "Gripper open"),
+            ("GRIPPER_CLOSE", "Gripper close"), ("GIMBAL_LOCK", "Gimbal lock (toggle)")] + \
+           [("SERVO%d_%s" % (n, l), "Servo %d %s" % (n, l.lower())) for n in range(5, 11)
+            for l in ("LOW", "MID", "HIGH")] + \
+           [("RC%d_%s" % (n, l), "RC%d %s" % (n, l.lower())) for n in range(5, 9)
+            for l in ("LOW", "MID", "HIGH")]
+MODE_OPTS = MODE_OPTS + AUX_OPTS
+PLANE_MODE_OPTS = PLANE_MODE_OPTS + AUX_OPTS
 MODE_BTN_NAMES = [("a", "A"), ("b", "B"), ("loiter", "Pause"), ("rtl", "Home")]
 TRIG_NAMES = [("press", "click"), ("short", "short hold"), ("long", "long hold")]
 
@@ -389,6 +351,7 @@ def build_pages(camera):
             Page("plane_buttons", "Plane mode buttons"),
             Page("ctrl", "Controller"),
             Page("params", "ArduPilot parameters"),
+            Page("calib", "Calibration"),
             Page("status", "Status"),
             Action("Close", "close")]
     pages["main"] = ("Solo-NG settings", main)
@@ -441,11 +404,16 @@ def build_pages(camera):
     pages["ctrl"] = ("Controller", ctrl)
     if STOCK:
         pages["main"] = ("Solo settings", [Page("osd", "OSD look"), Page("ctrl", "Controller"),
-                                           Page("params", "ArduPilot parameters"), Page("status", "Status"),
+                                           Page("params", "ArduPilot parameters"), Page("calib", "Calibration"),
+                                           Page("status", "Status"),
                                            Action("Close", "close")])
         pages["ctrl"] = ("Controller", [ctrl[0],
                                         Choice("SOLO_BTN_A", "A click", SOLO_BTN_OPTS, "shotbtn", "on the Solo"),
+                                        Choice("SOLO_A_SHORT", "A short hold", SOLO_HOLD_OPTS, "shotbtn", "2 s, on the Solo"),
+                                        Choice("SOLO_A_LONG", "A long hold", SOLO_HOLD_OPTS, "shotbtn", "3 s, on the Solo"),
                                         Choice("SOLO_BTN_B", "B click", SOLO_BTN_OPTS, "shotbtn", "on the Solo"),
+                                        Choice("SOLO_B_SHORT", "B short hold", SOLO_HOLD_OPTS, "shotbtn", "2 s, on the Solo"),
+                                        Choice("SOLO_B_LONG", "B long hold", SOLO_HOLD_OPTS, "shotbtn", "3 s, on the Solo"),
                                         Action("Save", "save"),
                                         Info("Phone settings page", lambda m: "http://10.1.1.1/")])
     pages["params"] = ("ArduPilot parameters", list(PARAMS) + [
@@ -744,6 +712,9 @@ class Menu(object):
         self.cam_job = None       # cam.Job running
         self.cam_kind = ""        # "get" / "set"
         self.solo_btn = {}        # stock mode: the Solo's A / B settings (solo_buttons)
+        # ArduPilot calibration (bin/calib.py); also driven by the phone page over CAL_PORT
+        self.cal = calib.Calib(lambda f: self.out.append(("mav", f)), self.mav.sysid, self.mav.compid,
+                               self.tsys, self.tcomp)
 
     # -- values
     def value(self, it):
@@ -769,6 +740,8 @@ class Menu(object):
         return {}
 
     def page_def(self, page):
+        if page == "calib":
+            return ("Calibration", self.calib_rows())
         if page in self.pages:
             return self.pages[page]
         if page not in self.dyn:
@@ -791,6 +764,56 @@ class Menu(object):
         prefix = page[3:]
         rows = [Param(n, step=None) for n in sorted(self.params) if n.split("_", 1)[0] == prefix]
         return (prefix + " parameters", rows + [Action("Save to vehicle", "save")])
+
+    def calib_rows(self):
+        """The Calibration page: what can start now, or what the running one needs."""
+        c = self.cal
+        st = {"idle": "ready", "starting": "starting", "side": "side %d of 6" % c.step,
+              "sampling": "measuring", "running": "running", "done": "done", "failed": "failed"}[c.state]
+        rows = [Info("Status", lambda m: st if m.cal.present(time.time()) or m.cal.busy() else "no vehicle heard")]
+        if c.kind == "mag":
+            rows += [Info(n, (lambda v: lambda m: v)(v)) for n, v in c.mag_lines()]
+        if c.state == "side":
+            rows += [Action("In place: measure", "cal_next", "side %d of 6" % c.step), Action("Cancel", "cal_cancel")]
+        elif c.busy():
+            rows += [Action("Cancel", "cal_cancel")]
+        else:
+            rows += [Action("Level (flat surface)", "cal_level", "a second"),
+                     Action("IMU (6 sides)", "cal_accel", "about 2 min"),
+                     Action("Compass (rotate)", "cal_mag", "about 1 min"),
+                     Action("Reboot autopilot", "cal_reboot", "after compass")]
+        return rows
+
+    def cal_do(self, action, now):
+        err = self.cal.do(action, now)
+        if err:
+            self.say("Calibration: %s" % err, "b", now)
+        else:
+            self.status = ("", "")
+            log("calibration %s" % action)
+        self.cal_cursor()
+
+    def cal_cursor(self):
+        """On the Calibration page, while one runs: the cursor on its first action."""
+        if self.page != "calib":
+            return
+        items = self.items()
+        if self.cal.busy():
+            self.sel = [i for i, it in enumerate(items) if isinstance(it, Action)][0]
+        self.sel = min(self.sel, len(items) - 1)
+
+    def cal_request(self, line, now):
+        """The phone page (settings_server.py, CAL_PORT): "status" or an action -> JSON."""
+        import json
+        action = (line.split() + ["status"])[1] if line.startswith("cal") else "status"
+        err = None
+        if action != "status":
+            err = self.cal.do(action, now)
+            log("calibration %s from the phone page%s" % (action, ": " + err if err else ""))
+            self.cal_cursor()
+        d = self.cal.view(now)
+        d["ok"], d["error"] = err is None, err or ""
+        return json.dumps(d)
 
     def param_progress(self):
         return "%d / %s" % (len(self.params), self.param_count or "?")
@@ -858,6 +881,16 @@ class Menu(object):
         except (socket.error, struct.error) as e:
             self.solo_btn = {}
             log("Solo buttons: %s" % e)
+
+        def holds():
+            # the holds come over SSH (a second or two), so not in the drawing loop
+            try:
+                self.solo_btn.update(solo_holds.get())
+            except solo_holds.SoloError as e:
+                log("Solo button holds: %s" % e)
+        t = threading.Thread(target=holds)
+        t.daemon = True
+        t.start()
 
     def close(self):
         self.is_open = False
@@ -974,6 +1007,8 @@ class Menu(object):
         it = self.items()[self.sel]
         if isinstance(it, Page):
             self.go(it.label, now)
+        elif isinstance(it, Action) and it.fn.startswith("cal_"):
+            self.cal_do(it.fn[4:], now)
         elif isinstance(it, Action):
             getattr(self, "act_" + it.fn)(now)
         elif isinstance(it, (Choice, Param)):
@@ -983,8 +1018,11 @@ class Menu(object):
         return any(isinstance(it, Action) and it.fn == "save" for it in self.items())
 
     def pause_save(self, now):
-        """Pause click (Jon, 2026-12-08): the page's Save, on every page that has one."""
-        if self.can_save():
+        """Pause click (Jon, 2026-12-08): the page's Save, on every page that has one.
+        On the Calibration page it confirms an IMU side, as A on "In place" does."""
+        if self.page == "calib" and self.cal.state == "side":
+            self.cal_do("next", now)
+        elif self.can_save():
             self.act_save(now)
         else:
             self.say("Nothing to save on this page", "", now)
@@ -1053,12 +1091,17 @@ class Menu(object):
                 spawn(["sh", BASE + "/settings-mode.sh", "apply"])
             return
         if self.page == "ctrl":
-            btn = dict((k, v) for k, v in self.staged.items() if k in SOLO_BTN)
+            btn = dict((k, v) for k, v in self.staged.items() if k in SOLO_BTN or k in solo_holds.KEYS)
             if btn:
                 got = {}
                 try:
-                    got.update(solo_buttons(values=btn))
-                except (socket.error, struct.error, ValueError) as e:
+                    click = dict((k, v) for k, v in btn.items() if k in SOLO_BTN)
+                    hold = dict((k, v) for k, v in btn.items() if k in solo_holds.KEYS)
+                    if click:
+                        got.update(solo_buttons(values=click))
+                    if hold:
+                        got.update(solo_holds.set_holds(hold))
+                except (socket.error, struct.error, ValueError, solo_holds.SoloError) as e:
                     self.say("Not saved: %s" % e, "b", now)
                     return
                 self.solo_btn.update(got)
@@ -1183,6 +1226,7 @@ class Menu(object):
     def on_mav(self, data, now):
         changed = False
         for msgid, sysid, compid, p in mav_frames(data):
+            self.cal.on_frame(msgid, sysid, compid, p, now)
             if msgid == 22 and sysid == self.tsys:      # PARAM_VALUE
                 self.on_param(p, now)
                 changed = True
@@ -1192,9 +1236,15 @@ class Menu(object):
                     self.fetch.ftp.on_reply(p, now)
                     changed = True
                 continue
+        if self.cal.changed:
+            self.cal.changed = False
+            if self.page == "calib":
+                changed = True
+                self.cal_cursor()
         return changed
 
     def tick(self, now):
+        self.cal.tick(now)
         if self.pjob is not None and now >= self.pjob[4]:
             self.next_pjob(now)
         if self.fetch is not None:
@@ -1258,6 +1308,8 @@ class Menu(object):
         msg, col = self.status
         if msg and now < self.status_t:
             lines.append("S\t%s\t%s" % (clean(msg), col))
+        elif self.page == "calib" and self.cal.msg:
+            lines.append("S\t%s\t%s" % (clean(self.cal.msg), {"done": "g", "failed": "b", "side": "w"}.get(self.cal.state, "")))
         elif self.staged:
             lines.append("S\tChanged: Pause to save\tw")
         it = items[self.sel]
@@ -1346,6 +1398,8 @@ def main():
     ev.bind(("127.0.0.1", int(cfg["MENU_PORT"])))
     mav = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     mav.bind(("127.0.0.1", int(cfg["MENU_MAV_PORT"])))
+    calq = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)    # phone page calibration
+    calq.bind(("127.0.0.1", int(cfg["CAL_PORT"])))
     out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     osd = ("127.0.0.1", int(cfg["OSD_EXTRAS_PORT"]))
     ctl = ("127.0.0.1", int(cfg["MENU_CTL_PORT"]))
@@ -1357,7 +1411,7 @@ def main():
     dirty = False
     while True:
         now = time.time()
-        r = select.select([ev, mav], [], [], max(0.0, min(next_alive, next_draw if m.is_open else next_alive) - now) + 0.01)[0]
+        r = select.select([ev, mav, calq], [], [], max(0.0, min(next_alive, next_draw if m.is_open else next_alive) - now) + 0.01)[0]
         now = time.time()
         if ev in r:
             msg = text(ev.recv(512)).split()
@@ -1396,6 +1450,10 @@ def main():
             d = mav.recv(4096)
             if m.on_mav(d, now) and m.is_open:
                 dirty = True
+        if calq in r:
+            d, addr = calq.recvfrom(256)
+            calq.sendto(raw(m.cal_request(text(d).strip(), now)), addr)
+            dirty = dirty or m.is_open
         if m.is_open and now - last_ev > 2.0:
             # the stick stream (50 Hz) stopped: the bridge restarted or died
             log("no input from the bridge: closing")

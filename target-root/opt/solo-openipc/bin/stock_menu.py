@@ -24,6 +24,13 @@
 #          going quiet (4 s) or MENU_IDLE_S without input.
 #          The sticks are NOT held at 1500 here (stock sends them straight to the
 #          Solo): the menu is only open while disarmed, as in Solo-NG.
+#   camera button  a click starts / stops recording whatever the camera (Jon, 2026-12-13).
+#          A GoPro in the 3DR gimbal: the Solo's shotmanager already does it on the click;
+#          here only its GOPRO_HEARTBEAT is shown on the OSD. Any other camera (SIYI A8
+#          through ArduPilot, MNT1_TYPE 8 / CAM1_TYPE 4): MAV_CMD_VIDEO_START_CAPTURE /
+#          STOP_CAPTURE up through telem_ctrl, state from the COMMAND_ACK, as rc_bridge.py
+#          does in Solo-NG mode. The state goes to the OSD as "rec=..." on OSD_EXTRAS_PORT.
+#          CAM_BUTTON=0 in openipc.conf turns it off.
 
 import os
 import signal
@@ -51,6 +58,13 @@ ALIVE_S = 4.0
 STICK_HZ = 20.0
 OSD_DISABLE = "/var/run/solo-openipc-osd.disable"
 SPLASH_RAW = "/var/run/solo-openipc-splash.raw"
+MSG_GOPRO_HEARTBEAT = 215       # status, capture_mode, flags (bit 0 = recording)
+GIMBAL_COMPID = 154
+GOPRO_CONNECTED = 2
+GOPRO_FRESH_S = 3.0
+MSG_COMMAND_ACK = 77
+VIDEO_START, VIDEO_STOP = 2500, 2501
+CAM_WAIT_S = 2.5               # resend the video command until its COMMAND_ACK, this long
 ETH_P_IP = 0x0800
 ETH_P_ALL = 0x0003
 PACKET_OUTGOING = 4
@@ -129,6 +143,10 @@ def main():
     tsys = int(c("TARGET_SYSID", "1") or 1)
     menu_port = ("127.0.0.1", int(c("MENU_PORT", "14670")))
     mav_port = ("127.0.0.1", int(c("MENU_MAV_PORT", "14672")))
+    cam_on = c("CAM_BUTTON", "1") == "1"
+    extras = ("127.0.0.1", int(c("OSD_EXTRAS_PORT", "14591") or 14591))
+    writer = mw.rb.MavV1Writer(int(c("GCS_SYSID", "255") or 255), int(c("GCS_COMPID", "190") or 190))
+    tcomp = int(c("TARGET_COMPID", "1") or 1)
     try:
         os.makedirs(LOG_DIR)
     except OSError:
@@ -160,14 +178,18 @@ def main():
     rc = None                  # packet socket on the Wi-Fi, only while the menu is open
     btn, buf = None, ""
     zoomfind = mw.StockZoom.__new__(mw.StockZoom)    # just for find_port()
-    uplink, next_find = None, 0.0
+    uplink, next_find = None, [0.0]
     conv = mw.rb.MavStream(mw.rb.build_v1_table())
 
     armed, heard_t = None, 0.0
     is_open, opened_t, input_t, alive_t = False, 0.0, 0.0, time.time()
     mid, next_stick = None, 0.0
     presets_down = set()
-    log("stock_menu up: osd %s, menu %s" % (osd_on, menu_on))
+    gopro = None               # (status, capture_mode, flags, time) from GOPRO_HEARTBEAT
+    cam_known, cam_rec = False, False   # ArduPilot camera: accepted a command once; recording
+    cam_req, next_cam_tx = None, 0.0    # (command, until) while waiting for its COMMAND_ACK
+    cam_msg, next_extras = None, 0.0
+    log("stock_menu up: osd %s, menu %s, camera button %s" % (osd_on, menu_on, cam_on))
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
 
     def send_menu(s):
@@ -175,6 +197,14 @@ def main():
             out.sendto(s, menu_port)
         except socket.error:
             pass
+
+    def find_uplink(now):
+        """One of telem_ctrl's sockets that it sends up to the Solo (see mode_watch.StockZoom)."""
+        if uplink is None or now >= next_find[0]:
+            next_find[0] = now + 30.0
+            port = zoomfind.find_port()
+            return ("127.0.0.1", port) if port is not None else None
+        return uplink
 
     def close(why):
         send_menu("close %s" % why)
@@ -185,7 +215,7 @@ def main():
         now = time.time()
         for p in procs:
             p.keep(now)
-        if btn is None and menu_on:
+        if btn is None and (menu_on or cam_on):
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             s.settimeout(1.0)
             try:
@@ -228,13 +258,23 @@ def main():
                         if a != armed:
                             log("vehicle %s" % ("ARMED" if a else "disarmed"))
                         armed, heard_t = a, now
+                    elif msgid == MSG_GOPRO_HEARTBEAT and compid == GIMBAL_COMPID and len(pl) >= 3:
+                        gopro = (ord(pl[0]), ord(pl[1]), ord(pl[2]), now)
+                    elif msgid == MSG_COMMAND_ACK and cam_req and len(pl) >= 3 and \
+                            struct.unpack("<H", pl[0:2])[0] == cam_req[0]:
+                        start = cam_req[0] == VIDEO_START
+                        if ord(pl[2]) == 0:
+                            cam_known, cam_rec = True, start
+                            log("camera: recording %s" % ("started" if start else "stopped"))
+                        else:
+                            log("camera: video %s refused (COMMAND_ACK %d)"
+                                % ("start" if start else "stop", ord(pl[2])))
+                            cam_msg = ("No camera" if ord(pl[2]) == 3 else "Camera refused", now + 4.0)
+                        cam_req = None
+                        next_extras = 0.0
         if up in r:
             d = up.recv(4096)
-            if uplink is None or now >= next_find:
-                next_find = now + 30.0
-                port = zoomfind.find_port()
-                if port is not None:
-                    uplink = ("127.0.0.1", port)
+            uplink = find_uplink(now)
             # menu.py writes MAVLink v2; the stock SoloLink path only passes v1 (2026-12-13:
             # v2 PARAM_REQUEST_READ never answered), so convert as rc_bridge.py does for the screen
             d = "".join(conv.feed(d))
@@ -307,6 +347,47 @@ def main():
                 elif is_open and bid != menu_btn:
                     send_menu("btn %d %d" % (bid, ev))
                     input_t = now
+                elif cam_on and bid == CAMERA and ev == EV_CLICK_RELEASE:
+                    gp_on = gopro is not None and now - gopro[3] < GOPRO_FRESH_S and gopro[0] == GOPRO_CONNECTED
+                    if gp_on:
+                        log("camera button: GoPro (the Solo's shotmanager records)")
+                    elif not mw.solo_paired() or now - heard_t > 3.0:
+                        log("camera button: no Solo telemetry")
+                        cam_msg = ("No vehicle", now + 4.0)
+                    else:
+                        cmd = VIDEO_STOP if cam_rec else VIDEO_START
+                        log("camera button: video %s" % ("stop" if cam_rec else "start"))
+                        cam_req, next_cam_tx = (cmd, now + CAM_WAIT_S), now
+                    next_extras = 0.0
+        if cam_req:
+            if now >= cam_req[1]:
+                log("camera: no answer to the video command")
+                cam_msg = ("Camera not answering", now + 4.0)
+                cam_req, next_extras = None, 0.0
+            elif now >= next_cam_tx:
+                next_cam_tx = now + 0.5
+                uplink = find_uplink(now)
+                if uplink is not None and mw.solo_paired():
+                    try:
+                        out.sendto(writer.command_long(tsys, tcomp, cam_req[0], 0.0, 0.0), uplink)
+                    except socket.error, e:
+                        log("uplink: %s" % e)
+                        uplink = None
+        if cam_on and now >= next_extras:
+            next_extras = now + 1.0
+            gp_on = gopro is not None and now - gopro[3] < GOPRO_FRESH_S and gopro[0] == GOPRO_CONNECTED
+            parts = []
+            if gp_on:
+                parts.append("rec=%d;res=%s" % (gopro[2] & 1, "PHOTO" if gopro[1] == 1 else "GoPro"))
+            elif cam_known:
+                parts.append("rec=%d;res=" % cam_rec)
+            if cam_msg and now < cam_msg[1]:
+                parts.append("msg=%s" % cam_msg[0])
+            if parts:
+                try:
+                    out.sendto(";".join(parts), extras)
+                except socket.error:
+                    pass
         if is_open:
             if armed:
                 close_why = close_why or "armed"

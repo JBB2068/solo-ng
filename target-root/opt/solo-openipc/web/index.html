@@ -67,6 +67,47 @@
 </section>
 
 <section>
+  <h2>Calibration (ArduPilot)</h2>
+  <div class="kv" id="calStatus"></div>
+  <p id="calMsg" style="font-weight:600"></p>
+  <div class="btns" id="calStart">
+    <button class="sec" data-cal="level">Level</button>
+    <button class="sec" data-cal="accel">IMU (6 sides)</button>
+    <button class="sec" data-cal="mag">Compass</button>
+    <button class="sec" data-cal="reboot">Reboot autopilot</button>
+  </div>
+  <div class="btns" id="calRun" style="display:none">
+    <button id="calNext" data-cal="next">In place: measure</button>
+    <button class="warn" data-cal="cancel">Cancel</button>
+  </div>
+  <p class="hint">Vehicle disarmed, props off, away from metal. <b>Level</b>: on a flat surface, a second.
+  <b>IMU</b>: place the vehicle on each of 6 sides when asked (level, left, right, nose down, nose up, back) and
+  press "In place" each time, holding it still. <b>Compass</b>: pick the vehicle up and turn it slowly so each side
+  points down in turn, until every compass reaches 100 %; then reboot the autopilot. Also on the HDMI menu
+  (Calibration page). Needs a connected vehicle: in Solo-NG mode the link is paused while this page is up.</p>
+</section>
+
+<section>
+  <h2>Solo A / B buttons (Stock SoloLink)</h2>
+  <p class="hint">With a 3DR Solo in Stock SoloLink mode the Solo itself acts on A and B. <b>Click</b> is the setting the Solo app
+  also changes; <b>Short hold</b> (about 2 s, on release) and <b>Long hold</b> (3 s) are Open Solo's extra button functions, which can
+  also work landing gear, the gripper, gimbal lock or servos 6-8.
+  Saved straight to the paired Solo. OpenIPC camera copters use "Flight mode buttons" below instead.</p>
+  <table>
+    <thead><tr><th>Button</th><th>Click</th><th>Short hold</th><th>Long hold</th></tr></thead>
+    <tbody>
+      <tr><td>A</td><td><select id="SOLO_BTN_A"></select></td><td><select id="SOLO_A_SHORT"></select></td><td><select id="SOLO_A_LONG"></select></td></tr>
+      <tr><td>B</td><td><select id="SOLO_BTN_B"></select></td><td><select id="SOLO_B_SHORT"></select></td><td><select id="SOLO_B_LONG"></select></td></tr>
+    </tbody>
+  </table>
+  <p class="hint" id="soloBtnNote"></p>
+  <div class="btns">
+    <button id="btnSoloBtnSave">Save to Solo</button>
+    <button class="sec" id="btnSoloBtnLoad">Read from Solo</button>
+  </div>
+</section>
+
+<section>
   <h2>Radio link</h2>
   <div class="row"><label>Bandwidth</label><select id="BANDWIDTH"><option>HT20</option><option>HT40+</option><option>HT40-</option></select></div>
   <div class="row"><label>link_id<div class="hint">OpenIPC default 7669206</div></label><input type="number" id="LINK_ID" min="0" max="16777215" style="width:120px"></div>
@@ -199,10 +240,16 @@ const COPTER_MODES = ["STABILIZE","ACRO","ALT_HOLD","AUTO","GUIDED","LOITER","RT
 const PLANE_MODES = ["MANUAL","CIRCLE","STABILIZE","TRAINING","ACRO","FBWA","FBWB","CRUISE",
   "AUTOTUNE","AUTO","RTL","LOITER","TAKEOFF","AVOID_ADSB","GUIDED",
   "QSTABILIZE","QHOVER","QLOITER","QLAND","QRTL","QAUTOTUNE","QACRO","THERMAL"];
+// other actions (rc_bridge.py AUX_ACTIONS): gear, gripper, gimbal lock, servo 5-10, RC5-8
+const AUX = [["GEAR_UP","Gear up"],["GEAR_DOWN","Gear down"],["GRIPPER_OPEN","Gripper open"],["GRIPPER_CLOSE","Gripper close"],
+  ["GIMBAL_LOCK","Gimbal lock (toggle)"]]
+  .concat([5,6,7,8,9,10].flatMap(n => ["LOW","MID","HIGH"].map(l => ["SERVO"+n+"_"+l, "Servo "+n+" "+l.toLowerCase()])))
+  .concat([5,6,7,8].flatMap(n => ["LOW","MID","HIGH"].map(l => ["RC"+n+"_"+l, "RC"+n+" "+l.toLowerCase()])));
+const AUX_OPTS = AUX.map(a => `<option value="${a[0]}">${a[1]}</option>`).join("");
 const MODE_OPTS = `<option value="">—</option>` + COPTER_MODES.map(m => `<option value="${m}">${m.replace(/_/g," ")}</option>`).join("")
-  + [1,2,3,4,5,6].map(n => `<option value="slot${n}">Slot ${n} (ch5)</option>`).join("");
+  + [1,2,3,4,5,6].map(n => `<option value="slot${n}">Slot ${n} (ch5)</option>`).join("") + AUX_OPTS;
 const PLANE_MODE_OPTS = `<option value="">—</option>` + PLANE_MODES.map(m => `<option value="${m}">${m.replace(/_/g," ")}</option>`).join("")
-  + [1,2,3,4,5,6].map(n => `<option value="slot${n}">Slot ${n} (ch5)</option>`).join("");
+  + [1,2,3,4,5,6].map(n => `<option value="slot${n}">Slot ${n} (ch5)</option>`).join("") + AUX_OPTS;
 const OSD_KEYS = ["OSD","OSD_STYLE","OSD_UNITS","OSD_DIST_UNIT","OSD_SPEED_UNIT","OSD_TEXT_SIZE","OSD_BG","OSD_OPACITY","OSD_BG_OPACITY"];
 const OSD_BG_RGB = {dark:"18,20,26", grey:"62,66,74", blue:"16,34,70"};
 // panel colour as hdmi_osd shows it: its panel fill (14,18,26 @ 175) over the shade OSD_BG picks
@@ -369,6 +416,25 @@ async function refresh() {
   } catch (e) { $("modeTag").textContent = "offline"; }
 }
 
+async function calRefresh() {
+  let c;
+  try { c = await api("/api/calib"); } catch (e) { return; }
+  const st = {idle:"ready", starting:"starting", side:"side " + c.step + " of 6", sampling:"measuring",
+              running:"running", done:"done", failed:"failed"}[c.state] || c.state;
+  const rows = [["Vehicle", c.present ? (c.armed ? "<span class=badc>armed</span>" : "<span class=ok>connected, disarmed</span>")
+                                      : "<span class=warnc>" + (c.error || "not heard") + "</span>"],
+                ["Calibration", (c.kind ? c.kind + ": " : "") + st]]
+    .concat((c.compass || []).map(x => [x.name, x.value]));
+  if (c.text) rows.push(["Vehicle says", c.text.replace(/</g, "&lt;")]);
+  $("calStatus").innerHTML = rows.map(r => `<div>${r[0]}</div><div>${r[1]}</div>`).join("");
+  $("calMsg").textContent = c.msg || "";
+  $("calMsg").className = {done:"ok", failed:"badc", side:"warnc"}[c.state] || "";
+  $("calStart").style.display = c.busy ? "none" : "";
+  $("calRun").style.display = c.busy ? "" : "none";
+  $("calNext").style.display = c.state === "side" ? "" : "none";
+  document.querySelectorAll("#calStart button").forEach(b => b.disabled = !c.present || c.armed);
+}
+
 async function load() { try { show(await api("/api/settings")); } catch (e) { toast("Load failed: " + e.message); } }
 
 async function download(name) {
@@ -403,8 +469,46 @@ async function delMedia(kind, name) {
   catch (e) { toast(e.message, 6000); }
 }
 
+const SOLO_BTN_KEYS = ["SOLO_BTN_A","SOLO_A_SHORT","SOLO_A_LONG","SOLO_BTN_B","SOLO_B_SHORT","SOLO_B_LONG"];
+let soloBtnRead = {};
+function soloBtnShow(r) {
+  SOLO_BTN_KEYS.forEach(k => {
+    const sel = $(k);
+    const opts = k.indexOf("_BTN_") > 0 ? r.options : (r.hold_options || r.options);
+    if (!sel.options.length) (opts || []).forEach(o => sel.add(new Option(o[1], o[0])));
+    if (sel.options.length && !sel.querySelector('option[value="?"]')) sel.add(new Option("(not read)", "?"));
+    sel.value = r.values[k] !== undefined ? r.values[k] : "?";
+  });
+  soloBtnRead = Object.assign({}, r.values);
+  $("soloBtnNote").textContent = r.error ? "Could not read everything: " + r.error : "";
+}
+async function soloBtnLoad() {
+  $("soloBtnNote").textContent = "Reading from the Solo…";
+  try { soloBtnShow(await api("/api/solo_buttons")); } catch (e) { $("soloBtnNote").textContent = e.message; }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   fill(); load(); refresh(); setInterval(refresh, 2000);
+  calRefresh(); setInterval(calRefresh, 1500);
+  document.querySelectorAll("[data-cal]").forEach(b => b.onclick = async () => {
+    const a = b.dataset.cal;
+    if (a === "reboot" && !confirm("Reboot the autopilot now? The vehicle must be disarmed.")) return;
+    if (a === "cancel" && !confirm("Cancel the calibration?")) return;
+    try { const r = await api("/api/calib", {method:"POST", body: JSON.stringify({action: a})}); if (r.msg) toast(r.msg); }
+    catch (e) { toast(e.message, 6000); }
+    calRefresh();
+  });
+  soloBtnLoad();
+  $("btnSoloBtnLoad").onclick = soloBtnLoad;
+  $("btnSoloBtnSave").onclick = async () => {
+    const d = {};
+    SOLO_BTN_KEYS.forEach(k => { const v = $(k).value; if (v !== "?" && v !== soloBtnRead[k]) d[k] = v; });
+    if (!Object.keys(d).length) { toast("Nothing changed"); return; }
+    toast("Saving to the Solo…", 10000);
+    try { const r = await api("/api/solo_buttons", {method:"POST", body: JSON.stringify(d)});
+      soloBtnShow(Object.assign({options: []}, r)); toast("Saved on the Solo", 4000); }
+    catch (e) { toast(e.message, 7000); }
+  };
   const vehSave = async (now) => {
     const v = $("VEHICLE").value;
     const ask = {camera: "Switch to OpenIPC 5 GHz (camera mode) now? This Wi-Fi network goes away; hold Preset 1 + Preset 2 on the controller to get back to settings.",

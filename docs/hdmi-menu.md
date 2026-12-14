@@ -17,9 +17,20 @@ Since 2026-12-13 (Jon) the OSD and this menu also run in stock SoloLink mode. `b
 bridge's part passively: Preset 1 long hold opens it while a Solo is paired and disarmed, the right stick is copied
 from the stm32 daemon's RC packets, buttons come from TCP 5016, and parameter traffic goes up through one of
 telem_ctrl's own sockets. Pages: OSD look, Controller (power-on mode, switch to Solo-NG), ArduPilot parameters,
-Status. Differences from Solo-NG: the sticks are not held at 1500 (stock sends them straight to the Solo; the menu is
+Calibration, Status. Differences from Solo-NG: the sticks are not held at 1500 (stock sends them straight to the Solo; the menu is
 disarmed-only), and A / B / Pause also reach the stock software. Logs: `/log/solo-openipc/stock_menu.log`,
 `osd-stock.log`, `menu-stock.log`. `OSD=0` / `MENU=0` in `openipc.conf` turn either off.
+
+A / B in stock mode (Controller page here, and "Solo A / B buttons" on the phone page): the Solo itself acts
+on them. Click = shotmanager's setting (app port TCP 5507, as the Solo app sets it); short hold (2 s, on
+release) and long hold (3 s) = Open Solo's `[extFunctions]` in the Solo's `/usr/bin/extSettings.conf`,
+read and rewritten over SSH with the stock Solo root login (Jon's choice, 2026-12-14; nothing installed on
+the Solo, first backup `extSettings.conf.bak-solong`). Code: `bin/solo_holds.py` (`python solo_holds.py`
+prints them).
+
+Camera button in stock mode (`stock_menu.py`, `CAM_BUTTON=1`): a GoPro in the 3DR gimbal is left to
+shotmanager (the OSD shows its GOPRO_HEARTBEAT state); any other camera (SIYI through ArduPilot) gets
+MAV_CMD_VIDEO_START / STOP_CAPTURE through telem_ctrl and REC shows on the OSD from the COMMAND_ACK.
 
 ## Using it
 
@@ -62,6 +73,7 @@ phone page's Save; the menu closes with it.
 | Flight mode buttons | A, B, Pause, Home x click / short hold / long hold: an ArduCopter mode (not Land) or a mode slot. Fly is fixed: click Loiter, hold arm / take off / land (Jon, 2026-12-08) | Save restarts the bridge |
 | Controller | vehicle at power-on, screen sleep, record when armed, menu button (Preset 1, Preset 2 or Camera long hold); Use Browser Setup (video pauses, the SoloLink Wi-Fi comes back for http://10.1.1.1/) | vehicle: next power-on |
 | ArduPilot parameters | common parameters with friendly units and steps (RTL altitude and speed, loiter speed, climb / descent rate, lean angle, fence, link-loss action, `RC_OVERRIDE_TIME`, battery failsafe), and **All parameters**: the whole table by prefix (`ATC`, `BATT`, ...) | Save to vehicle |
+| Calibration | ArduPilot level, IMU (6 sides) and compass calibration, reboot autopilot (`calibration.md`) | on the vehicle |
 | Status | video signal, FEC / lost, controller CPU temperature, channel, sticks | |
 
 Channel, link ID and keys are not editable here: both ends must change together and a mistake drops the link, so they
@@ -122,12 +134,14 @@ menu.py -> web/settings_server.py validate() + write_conf() -> etc/openipc.conf 
 | `MENU_IDLE_S` | 120 | closes after this long without input |
 | `MENU_INVERT_Y` | 0 | 1 if stick forward moves the selection down |
 | `MENU_PORT`, `MENU_CTL_PORT`, `MENU_MAV_PORT` | 14670, 14671, 14672 | local UDP ports |
+| `CAL_PORT` | 14673 | local UDP: the phone page asks `menu.py` to calibrate (`calibration.md`) |
 
 ## Files
 
 | File | Role |
 |---|---|
 | `bin/menu.py` | the menu: pages, values, saving, camera and ArduPilot messages (Python 2.7; also runs under 3 for previews) |
+| `bin/calib.py` | ArduPilot calibration state machine, used by `menu.py` (`calibration.md`) |
 | `bin/rc_bridge.py` | open / close, safety, roll / pitch hold, forwards sticks, buttons and the downlink |
 | `build/hdmi_osd/hdmi_osd.c` | draws the `MENU` text (`--menu-file` for previews) |
 | `start-rc.sh`, `stop-rc.sh` | start / stop `menu.py` with the bridge (restart loop, log `menu.log`) |

@@ -127,6 +127,33 @@ PLANE_MODE_NUMS = {"MANUAL": 0, "CIRCLE": 1, "STABILIZE": 2, "TRAINING": 3, "ACR
                    "QSTABILIZE": 17, "QHOVER": 18, "QLOITER": 19, "QLAND": 20, "QRTL": 21,
                    "QAUTOTUNE": 22, "QACRO": 23, "THERMAL": 24}
 MAV_CMD_DO_SET_MODE = 176
+
+# Other button actions (Jon, 2026-12-14: "RC options like gripper, retracts"), for copters
+# and planes alike, as Open Solo's extFunctions offers them on the Solo:
+#   GEAR_UP / GEAR_DOWN        MAV_CMD_AIRFRAME_CONFIGURATION (all landing gear)
+#   GRIPPER_OPEN / _CLOSE      MAV_CMD_DO_GRIPPER (gripper 1: release / grab)
+#   GIMBAL_LOCK                toggle MAV_CMD_DO_MOUNT_CONTROL retract <-> RC targeting
+#   SERVO<n>_LOW / _MID / _HIGH   MAV_CMD_DO_SET_SERVO n = 5..10, 1000 / 1500 / 2000 us
+#   RC<n>_LOW / _MID / _HIGH   output channel n = 5..8 of the RC override held at 1000 /
+#                              1500 / 2000 until another button changes it (whatever
+#                              RC_MAP has there): for RCn_OPTION switches.
+MAV_CMD_AIRFRAME_CONFIGURATION = 2520
+MAV_CMD_DO_GRIPPER = 211
+MAV_CMD_DO_MOUNT_CONTROL = 205
+MAV_CMD_DO_SET_SERVO = 183
+AUX_PWM = (("LOW", 1000), ("MID", 1500), ("HIGH", 2000))
+AUX_ACTIONS = {"GEAR_UP": ("cmd", MAV_CMD_AIRFRAME_CONFIGURATION, -1.0, 1.0, "Gear up"),
+               "GEAR_DOWN": ("cmd", MAV_CMD_AIRFRAME_CONFIGURATION, -1.0, 0.0, "Gear down"),
+               "GRIPPER_OPEN": ("cmd", MAV_CMD_DO_GRIPPER, 1.0, 0.0, "Gripper open"),
+               "GRIPPER_CLOSE": ("cmd", MAV_CMD_DO_GRIPPER, 1.0, 1.0, "Gripper close"),
+               "GIMBAL_LOCK": ("gimbal", "Gimbal lock")}
+for _n in range(5, 11):
+    for _lvl, _pwm in AUX_PWM:
+        AUX_ACTIONS["SERVO%d_%s" % (_n, _lvl)] = ("cmd", MAV_CMD_DO_SET_SERVO, float(_n), float(_pwm),
+                                                 "Servo %d %s" % (_n, _lvl.lower()))
+for _n in range(5, 9):
+    for _lvl, _pwm in AUX_PWM:
+        AUX_ACTIONS["RC%d_%s" % (_n, _lvl)] = ("rc", _n, _pwm, "RC%d %s" % (_n, _lvl.lower()))
 MODE_SEND_S = 2.0          # resend DO_SET_MODE until the HEARTBEAT shows the mode
 
 # The STM32's Fly / Pause buttons and its kill switch (A + B + Pause held while
@@ -447,6 +474,7 @@ class RcMapper(object):
         self.hi = int(cfg["RC_MAX"])
         self.mode_pwm = [int(x) for x in cfg["MODE_PWM"].split()]
         self.mode_slot = int(cfg["MODE_INITIAL"])
+        self.btn_ch = {}             # output channel -> PWM held by a button (AUX_ACTIONS RCn_*)
 
     def channels(self, raw):
         src = {
@@ -477,6 +505,8 @@ class RcMapper(object):
                 v = 3000 - v
             v = int(round(v)) + self.trim[i]
             out.append(max(self.lo, min(self.hi, v)))
+        for chan, v in self.btn_ch.items():
+            out[chan - 1] = v
         return out
 
 
@@ -502,6 +532,9 @@ def parse_mode_buttons(text, mode_nums=None):
         if name not in MODE_BUTTON_NAMES or trig not in TRIGGERS:
             raise ValueError("MODE_BUTTONS: unknown button or trigger %r" % key)
         v = val.upper()
+        if v in AUX_ACTIONS:
+            out[(BUTTON_IDS[name], trig)] = ("aux", v, AUX_ACTIONS[v][-1])
+            continue
         if v.startswith("SLOT"):
             v = v[4:]
         if v.isdigit():
@@ -800,6 +833,7 @@ def main():
     rest = None             # stick positions at the last activity
     held_t = {}             # button id -> time of its last "held 3 s" event
     mode_action = []        # (button id, trigger) to act on
+    gimbal_locked = False   # GIMBAL_LOCK button action: last state sent
     # STM32 Fly / Pause button commands (see SOLO_BTN_CMDS)
     solo_btn = []           # (command, param1) to act on
     pause_mapped = any(k[0] == PAUSE_BUTTON for k in mode_actions)
@@ -1202,6 +1236,30 @@ def main():
                 mapper.mode_slot = act[1]
                 st["mode_slot"] = act[1]
                 log("button %d %s -> mode slot %d" % (bid, trig, act[1]))
+                continue
+            if act[0] == "aux":
+                aux = AUX_ACTIONS[act[1]]
+                if aux[0] == "rc":
+                    mapper.btn_ch[aux[1]] = aux[2]
+                    log("button %d %s -> %s" % (bid, trig, act[1]))
+                    msg_text = aux[3]
+                elif veh_seen_t is None or now - veh_seen_t > 3.0:
+                    log("button %d %s -> %s: no vehicle" % (bid, trig, act[1]))
+                    msg_text = "No vehicle"
+                else:
+                    log("button %d %s -> %s" % (bid, trig, act[1]))
+                    if aux[0] == "gimbal":
+                        gimbal_locked = not gimbal_locked
+                        # param7 MAV_MOUNT_MODE: 0 retract, 3 RC targeting
+                        fr = writer.command_long(tsys, tcomp, MAV_CMD_DO_MOUNT_CONTROL, 0.0, 0.0,
+                                                 0.0 if gimbal_locked else 3.0)
+                        msg_text = "Gimbal locked" if gimbal_locked else "Gimbal unlocked"
+                    else:
+                        fr = writer.command_long(tsys, tcomp, aux[1], aux[2], aux[3])
+                        msg_text = aux[4]
+                    out_sock.sendto(fr, uplink)
+                armed_msg_t = now + 3.0
+                next_shot = now
                 continue
             if veh_seen_t is None or now - veh_seen_t > 3.0:
                 log("button %d %s -> %s: no vehicle" % (bid, trig, act[2]))

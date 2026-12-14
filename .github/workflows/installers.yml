@@ -10,9 +10,9 @@ concurrency:
   group: installers-${{ github.ref }}
   cancel-in-progress: true
 env:
-  VERSION: 0.1.1
-  EXE: https://github.com/JBB2068/solo-ng/releases/download/v0.1.1-beta/Solo-NG-Setup.exe
-  EXE_SHA256: 3efaeae0e860d27be313196b15ebbc1b5f881f375059f7323fe21e11bc6c911b
+  VERSION: 0.1.2
+  EXE: https://github.com/JBB2068/solo-ng/releases/download/v0.1.2-beta/Solo-NG-Setup.exe
+  EXE_SHA256: 0e9725964c9ffb79941671a24e397c9172a851121927106843715c439328c04f
   # Solo Web Utility 1.3.2, the one inside the exe
   DEPLOY: https://raw.githubusercontent.com/JBB2068/SoloWebUtility/c844230e270c69b80448a7904dc11d9ced07f89a/deploy_to_drone.py
   DEPLOY_BLOB: 2d473c77170cbfad60c3f362c4d16b9cc8c076f6
