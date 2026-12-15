@@ -90,6 +90,7 @@ PLANE_MODE_VALUES = [""] + PLANE_MODES + ["slot%d" % i for i in range(1, 7)] + [
 OSD_CHOICES = {
     "OSD": ["0", "1"],
     "DVR_AUTO_ARM": ["0", "1"],
+    "CAM_MAX_POWER_ARMED": ["0", "1"],
     "OSD_STYLE": ["panels", "classic"],
     "OSD_UNITS": ["metric", "imperial"],
     "OSD_DIST_UNIT": ["", "m", "ft"],
@@ -336,6 +337,7 @@ def settings_view(cfg):
         "IDLE_TEXT": cfg.get("IDLE_TEXT", "Solo-NG GS"),
         "IDLE_SLEEP_MIN": cfg.get("IDLE_SLEEP_MIN", "10"),
         "DVR_AUTO_ARM": cfg.get("DVR_AUTO_ARM", "0"),
+        "CAM_MAX_POWER_ARMED": cfg.get("CAM_MAX_POWER_ARMED", "0"),
         "BUTTON_LABEL_A": cfg.get("BUTTON_LABEL_A", ""),
         "BUTTON_LABEL_B": cfg.get("BUTTON_LABEL_B", ""),
         "MENU_BUTTON": cfg.get("MENU_BUTTON", "preset1") if cfg.get("MENU_BUTTON") in MENU_BUTTONS else "preset1",

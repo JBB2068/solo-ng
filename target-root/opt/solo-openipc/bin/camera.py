@@ -13,6 +13,8 @@
 #   camera.py --key          make the key if missing, print its public line
 #   camera.py --get          print the camera's settings as KEY=VALUE
 #   camera.py --set K=V ...  change settings (same keys as --get)
+#   camera.py --max-power    full transmit power until the camera restarts (rc_bridge.py runs it
+#                            when the vehicle arms and CAM_MAX_POWER_ARMED=1); wfb.yaml unchanged
 #   camera.py --sync         camera mode: move the camera to openipc.conf's channel / width /
 #                            link ID, then the controller (start-rc.sh runs it)
 #
@@ -486,6 +488,26 @@ def sync(wait=90.0):
     return 0
 
 
+# The top of SETTINGS' wireless.txpower. wifibroadcast turns it into iw's mBm the same way.
+MAX_POWER = 58
+
+
+def max_power(tries=6):
+    """Full power now, not saved: the camera's own setting comes back when it restarts."""
+    script = ("p=%d\n"
+              "if lsmod | grep -q '^88XXau'; then p=$((p * -100)); else p=$((p * 50)); fi\n"
+              "iw dev wlan0 set txpower fixed $p && echo POWER=$p\n"
+              "echo END\n") % MAX_POWER
+    for i in range(tries):
+        ok, out = run(script)
+        if ok and "POWER=" in out:
+            log("camera at full power (%s)" % parse(out).get("POWER"))
+            return 0
+        log("full power: %s" % (out if not ok else "iw refused"))
+        time.sleep(5)
+    return 1
+
+
 def make_key():
     if not os.path.exists(KEY):
         d = os.path.dirname(KEY)
@@ -521,7 +543,9 @@ def main(argv):
         return 0 if ok else 1
     if argv[1:2] == ["--sync"]:
         return sync()
-    sys.stderr.write("usage: camera.py --key | --get | --set key=value ... | --sync\n")
+    if argv[1:2] == ["--max-power"]:
+        return max_power()
+    sys.stderr.write("usage: camera.py --key | --get | --set key=value ... | --sync | --max-power\n")
     return 2
 
 

@@ -32,7 +32,7 @@ pretend controller and Solo, and leaves the results as artifacts of the run. It 
 
 2. Mac, on a Mac with python.org's universal Python 3.13 and the libraries of the workflow's "Libraries for both kinds of Mac" step:
 
-       python scripts/host/make-setup-mac.py files 0.1.3
+       python scripts/host/make-setup-mac.py files 0.1.4
 
    The app is in `build/out/setup-mac/Solo-NG-Setup-Mac.zip`. It is not signed by Apple.
 

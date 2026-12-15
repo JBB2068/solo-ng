@@ -40,7 +40,7 @@
 <main>
   <a href="/"><img class="logo" src="logo.svg" alt="SOLO-NG" width="260" height="36"></a>
   <h1>User manual</h1>
-  <p class="mute">For Solo-NG 0.1.3 beta. <a href="/">Back to downloads</a></p>
+  <p class="mute">For Solo-NG 0.1.4 beta. <a href="/">Back to downloads</a></p>
 
   <div class="card warn">
     <p><b>Solo-NG is beta software and only partly tested on real hardware.</b> Take the props off for every install,
@@ -131,7 +131,8 @@
         H.264 video.</li>
   </ol>
   <p><b>Transmit power is set low</b> so the camera is safe on a bench. Before you fly, raise it in the HDMI menu under
-     <b>Camera (air side)</b>, <b>TX power</b>. Stay within what your country allows, and give the camera airflow.</p>
+     <b>Camera (air side)</b>, <b>TX power</b>. Stay within what your country allows, and give the camera airflow. The camera can also go to
+     <a href="#maxpower">full power when the vehicle arms</a>.</p>
 
   <h3>Setting a camera up by hand</h3>
   <p>The <b>Air unit</b> section of the phone page shows the lines for your controller. The camera must have:</p>
@@ -246,7 +247,7 @@
     <tr><td>Camera (air side)</td><td>Resolution, frame rate, bitrate, mirror and flip, transmit power, radio rate</td></tr>
     <tr><td>OSD look</td><td>Units, battery type, text size, colour, see-through</td></tr>
     <tr><td>Flight and plane mode buttons</td><td>What each button does</td></tr>
-    <tr><td>Controller</td><td>Power-on mode, menu button, record when armed, screen sleep</td></tr>
+    <tr><td>Controller</td><td>Power-on mode, menu button, record when armed, camera max power armed, screen sleep</td></tr>
     <tr><td>ArduPilot parameters</td><td>Common ones in plain words, or the full list</td></tr>
     <tr><td>Calibration</td><td>Level, IMU and compass</td></tr>
     <tr><td>Last position</td><td>Where the drone was last heard</td></tr>
@@ -324,6 +325,21 @@
         switch it back to mobile data.</li>
   </ul>
   <p>If the menu and settings mode are refused because the drone was armed when it was lost, switch the controller off and on.</p>
+
+  <h3 id="maxpower">Full camera power when armed</h3>
+  <p>With this option the camera goes to full transmit power each time the vehicle arms, so it is easier to find after a
+     crash. It is for OpenIPC mode and is <b>off</b> until you switch it on:</p>
+  <ul>
+    <li><b>HDMI menu:</b> Controller, <b>Camera max power armed</b>, then <b>Pause</b> to save.</li>
+    <li><b>Phone page:</b> under Controller screen and power, <b>Camera full power when armed</b>, then save.</li>
+  </ul>
+  <p>The camera <b>stays at full power after disarming</b>, until it restarts. Your own <b>TX power</b> setting isn't changed
+     and is used again after the restart. Changing the TX power, radio rate or channel also ends full power, until the next
+     arming.</p>
+  <div class="card warn">
+    <p><b>Heat and rules:</b> full power warms the camera, so don't leave it armed or switched on for long on the bench
+       without airflow, and never without antennas. Leave the option off where full power isn't allowed.</p>
+  </div>
 
   <h2 id="files">16. Recordings and flight logs</h2>
   <p>In OpenIPC mode the <b>camera button</b> records the video on the controller, and <b>REC</b> shows on the display. The

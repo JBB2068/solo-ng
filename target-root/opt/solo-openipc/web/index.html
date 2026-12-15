@@ -186,6 +186,7 @@
   <div class="row"><label>Top-bar text</label><input type="text" id="IDLE_TEXT" maxlength="20"></div>
   <div class="row"><label>Idle sleep (min)<div class="hint">then the controller's own power-off runs; 0 = never</div></label><input type="number" id="IDLE_SLEEP_MIN" min="0" max="240"></div>
   <div class="row"><label>Record when armed<div class="hint">auto-start/stop DVR on arm/disarm</div></label><select id="DVR_AUTO_ARM"><option value="1">On</option><option value="0">Off</option></select></div>
+  <div class="row"><label>Camera full power when armed<div class="hint">OpenIPC camera: full transmit power from arming until the camera restarts, so a crashed camera is easier to find</div></label><select id="CAM_MAX_POWER_ARMED"><option value="1">On</option><option value="0">Off</option></select></div>
   <div class="row"><label>A button label<div class="hint">shown on the controller's flight screen; blank = none</div></label><input type="text" id="BUTTON_LABEL_A" maxlength="19"></div>
   <div class="row"><label>B button label</label><input type="text" id="BUTTON_LABEL_B" maxlength="19"></div>
   <div class="row"><label>HDMI menu button<div class="hint">long hold (~3 s) opens the HDMI menu</div></label><select id="MENU_BUTTON"><option value="preset1">Preset 1</option><option value="preset2">Preset 2</option><option value="camera">Camera</option></select></div>
@@ -352,7 +353,7 @@ function fill() {
 
 function show(s) {
   current = s;
-  ["BANDWIDTH","LINK_ID","MAV_MCS","MAV_FEC_K","MAV_FEC_N","RC_RATE_HZ","VIDEO_FEC","IDLE_SCREEN","IDLE_TEXT","IDLE_SLEEP_MIN","DVR_AUTO_ARM","BUTTON_LABEL_A","BUTTON_LABEL_B","MENU_BUTTON","MAV_GCS_FWD"].concat(OSD_KEYS)
+  ["BANDWIDTH","LINK_ID","MAV_MCS","MAV_FEC_K","MAV_FEC_N","RC_RATE_HZ","VIDEO_FEC","IDLE_SCREEN","IDLE_TEXT","IDLE_SLEEP_MIN","DVR_AUTO_ARM","CAM_MAX_POWER_ARMED","BUTTON_LABEL_A","BUTTON_LABEL_B","MENU_BUTTON","MAV_GCS_FWD"].concat(OSD_KEYS)
     .forEach(k => $(k).value = s[k] === undefined ? "" : s[k]);
   osdPreview();
   for (let i = 0; i < 8; i++) {
@@ -369,7 +370,7 @@ function show(s) {
 
 function collect() {
   const d = {};
-  ["BANDWIDTH","LINK_ID","MAV_MCS","MAV_FEC_K","MAV_FEC_N","RC_RATE_HZ","VIDEO_FEC","IDLE_SCREEN","IDLE_TEXT","IDLE_SLEEP_MIN","DVR_AUTO_ARM","BUTTON_LABEL_A","BUTTON_LABEL_B","MENU_BUTTON","MAV_GCS_FWD"].concat(OSD_KEYS)
+  ["BANDWIDTH","LINK_ID","MAV_MCS","MAV_FEC_K","MAV_FEC_N","RC_RATE_HZ","VIDEO_FEC","IDLE_SCREEN","IDLE_TEXT","IDLE_SLEEP_MIN","DVR_AUTO_ARM","CAM_MAX_POWER_ARMED","BUTTON_LABEL_A","BUTTON_LABEL_B","MENU_BUTTON","MAV_GCS_FWD"].concat(OSD_KEYS)
     .forEach(k => d[k] = $(k).value);
   d.RC_MAP = []; d.RC_REVERSE = []; d.RC_TRIM = []; d.RC_SCALE = [];
   for (let i = 0; i < 8; i++) {

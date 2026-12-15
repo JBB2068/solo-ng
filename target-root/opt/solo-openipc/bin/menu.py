@@ -434,6 +434,7 @@ def build_pages(camera):
             Choice("IDLE_SLEEP_MIN", "Screen sleep", [("0", "Never")] + [(str(n), "%d min" % n) for n in (5, 10, 20, 30, 60)],
                    "conf", "sticks restart"),
             Choice("DVR_AUTO_ARM", "Record when armed", ONOFF, "conf", "sticks restart"),
+            Choice("CAM_MAX_POWER_ARMED", "Camera max power armed", ONOFF, "conf", "sticks restart"),
             Choice("MENU_BUTTON", "Menu button (hold)", [("preset1", "Preset 1"), ("preset2", "Preset 2"),
                                                          ("camera", "Camera")], "conf", "sticks restart"),
             Action("Save", "save"),
@@ -1232,7 +1233,7 @@ class Menu(object):
                     self.say("Saved on the Solo", "g", now)
                     return
             if self.write_conf(dict(self.staged), now):
-                restart = "IDLE_SLEEP_MIN" in self.staged or "DVR_AUTO_ARM" in self.staged or "MENU_BUTTON" in self.staged
+                restart = any(k in self.staged for k in ("IDLE_SLEEP_MIN", "DVR_AUTO_ARM", "CAM_MAX_POWER_ARMED", "MENU_BUTTON"))
                 self.staged = {}
                 self.say("Saved" + (": the sticks restart now" if restart else ": next power-on"), "g", now)
                 if restart:

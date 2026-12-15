@@ -58,6 +58,7 @@ DEFAULTS = {
     "DVR_PORT": "5602",
     "DVR_DIR": "/log/solo-openipc/dvr",
     "DVR_AUTO_ARM": "0",
+    "CAM_MAX_POWER_ARMED": "0",
     "TLOG_DIR": "/log/solo-openipc/tlog",
     "RC_RATE_HZ": "100",
     "RC_STALE_MS": "300",
@@ -867,6 +868,9 @@ def main():
     dvr_auto_arm = cfg["DVR_AUTO_ARM"] == "1"
     dvr_auto_started = False
     dvr_prev_armed = False
+    max_power_armed = cfg["CAM_MAX_POWER_ARMED"] == "1"
+    pwr_proc = None         # camera.py --max-power
+    pwr_prev_armed = False
     tlog_fp = None          # active Mission Planner .tlog file
     tlog_last = 0.0
     tlog_flush = 0.0
@@ -1395,6 +1399,21 @@ def main():
                     dvr_want = "stop"
                 dvr_auto_started = False
         dvr_prev_armed = veh_armed
+        # CAM_MAX_POWER_ARMED: the camera goes to full power at each arming and is never turned
+        # down here (its own setting returns when it restarts), so a crashed camera is easier to
+        # find. A separate process: nothing here waits for the camera.
+        if max_power_armed and veh_armed and not pwr_prev_armed and os.path.exists(CAMERA_FLAG):
+            if pwr_proc is None or pwr_proc.poll() is not None:
+                try:
+                    plog = open(os.path.join(os.path.dirname(cfg["DVR_DIR"]), "camera-power.log"), "a")
+                    pwr_proc = subprocess.Popen(
+                        ["nice", "-n", "10", sys.executable, "/opt/solo-openipc/bin/camera.py", "--max-power"],
+                        stdout=plog, stderr=plog, close_fds=True)
+                    plog.close()
+                    log("armed: camera to full power")
+                except (OSError, IOError), e:
+                    log("camera full power: %s" % e)
+        pwr_prev_armed = veh_armed
         if cam_toggle:
             cam_toggle = False
             if os.path.exists(CAMERA_FLAG):
