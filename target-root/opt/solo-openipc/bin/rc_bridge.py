@@ -59,7 +59,7 @@ DEFAULTS = {
     "DVR_DIR": "/log/solo-openipc/dvr",
     "DVR_AUTO_ARM": "0",
     "TLOG_DIR": "/log/solo-openipc/tlog",
-    "RC_RATE_HZ": "50",
+    "RC_RATE_HZ": "100",
     "RC_STALE_MS": "300",
     "GCS_SYSID": "255",
     "GCS_COMPID": "190",
@@ -788,6 +788,12 @@ def main():
 
     buttons = ButtonClient(int(cfg["BUTTON_PORT"]))
     stream = MavStream(build_v1_table())
+    try:
+        import last_pos         # last known GPS position for finding a lost drone
+        poslog = last_pos.PositionLog(tsys, log=log)
+    except Exception, e:        # never let it stop the sticks
+        log("last position off: %s" % e)
+        poslog = None
     stm_stream = MavStream(build_v1_table())   # MAVLink the STM32 sends up
     log("rc_bridge up: rc<-udp:%s uplink->%s downlink<-udp:%s screen->%s rate=%s Hz map=%s"
         % (cfg["RC_IN_PORT"], uplink, cfg["MAV_DOWNLINK_PORT"], screen, rate,
@@ -1000,6 +1006,15 @@ def main():
                         if tnow - tlog_flush >= 1.0:
                             tlog_fp.flush()
                             tlog_flush = tnow
+                if poslog is not None:
+                    for f in frames:
+                        if ord(f[5]) in (0, 24, 33):
+                            try:
+                                poslog.feed(ord(f[3]), ord(f[5]), f[6:6 + ord(f[1])])
+                            except Exception, e:
+                                log("last position off: %s" % e)
+                                poslog = None
+                                break
                 for f in frames:
                     # v1: fe len seq sys comp msgid | heartbeat payload:
                     # custom_mode(4) type autopilot base_mode ...

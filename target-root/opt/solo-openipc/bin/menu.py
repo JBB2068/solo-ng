@@ -47,6 +47,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import camera as cam      # OpenIPC camera settings over the IP tunnel (bin/camera.py)
 import calib              # ArduPilot IMU / compass calibration (bin/calib.py)
 import solo_holds         # stock mode: A / B holds in the Solo's extSettings.conf
+import last_pos           # the vehicle's last known GPS position (bin/last_pos.py)
 
 CAMERA_FLAG = "/var/run/solo-openipc-camera"
 # --stock: run by bin/stock_menu.py in Solo (stock SoloLink) mode: only the pages that
@@ -63,7 +64,8 @@ RC_STATUS = "/var/run/solo-openipc-rc.status"
 DEFAULTS = {"MENU_PORT": "14670", "MENU_CTL_PORT": "14671", "MENU_MAV_PORT": "14672",
             "OSD_EXTRAS_PORT": "14591", "MAV_UPLINK_PORT": "14560", "GCS_SYSID": "255",
             "GCS_COMPID": "190", "TARGET_SYSID": "1", "MENU_INVERT_Y": "0",
-            "LOG_DIR": "/log/solo-openipc", "CAL_PORT": "14673"}
+            "LOG_DIR": "/log/solo-openipc", "CAL_PORT": "14673",
+            "OSD_BATT_TYPE": "auto", "OSD_BATT_CELLS": "0"}
 
 VISIBLE = 9               # rows on screen (hdmi_osd draws up to 11)
 STICK_ON = 330            # us from centre: a stick "press"
@@ -341,10 +343,18 @@ MODE_BTN_NAMES = [("a", "A"), ("b", "B"), ("loiter", "Pause"), ("rtl", "Home")]
 TRIG_NAMES = [("press", "click"), ("short", "short hold"), ("long", "long hold")]
 
 
+FEC_OPTS = ["1/1", "1/2", "2/3", "4/6", "8/12"]   # uplink k/n (openipc.conf MAV_FEC_K / MAV_FEC_N)
+# Camera video link (openipc.conf VIDEO_FEC, bin/fec_ctl.py): adaptive FEC, OpenIPC alink
+# (bitrate + MCS + FEC) or a fixed FEC k/n.
+VIDEO_FEC_OPTS = [("auto", "Adaptive FEC"), ("alink", "Adaptive link (alink)"), ("8/9", "Fixed 8/9"), ("8/10", "Fixed 8/10"),
+                  ("8/12", "Fixed 8/12"), ("8/14", "Fixed 8/14"), ("8/16", "Fixed 8/16")]
+FEC_STATUS = "/var/run/solo-openipc-fec"
+
+
 def build_pages(camera):
     """{page id: (title, [items])}"""
     pages = {}
-    main = [Page("video", "Video link"),
+    main = [Page("video", "Ground station"),
             Page("camera", "Camera (air side)"),
             Page("osd", "OSD look"),
             Page("buttons", "Flight mode buttons"),
@@ -352,13 +362,37 @@ def build_pages(camera):
             Page("ctrl", "Controller"),
             Page("params", "ArduPilot parameters"),
             Page("calib", "Calibration"),
+            Page("lastpos", "Last position"),
             Page("status", "Status"),
             Action("Close", "close")]
     pages["main"] = ("Solo-NG settings", main)
-    pages["video"] = ("Video link", [
-        Info("Channel", lambda m: m.channel()),
+    # Ground station (Jon, 2026-12-14): the phone page's radio link settings. The link channel
+    # changes on the camera first (over the tunnel), then here, so the two ends stay together.
+    # More than one camera (Jon, 2026-12-15): the choice only shows with two or more.
+    try:
+        cams = cam.cameras()[0]
+    except Exception as e:      # never keep the menu from opening
+        log("cameras: %s" % e)
+        cams = []
+    sel = [Choice("CAMERA_SEL", "Camera", [(str(i), c["name"]) for i, c in enumerate(cams)], "link",
+                  "link moves to it")] if len(cams) > 1 else []
+    pages["video"] = ("Ground station", sel + [
+        Choice("CAMERA_CHANNEL", "Link channel", [(c, "%s (%d MHz)" % (c, 5000 + 5 * int(c)))
+                                                  for c in cam.LINK_CHANNELS], "link", "camera too"),
+        Choice("MAV_MCS", "Uplink MCS", [(str(n), "MCS %d%s" % (n, " (longest range)" if n == 0 else ""))
+                                         for n in range(8)], "link", "link restarts"),
+        Choice("MAV_FEC", "Uplink FEC", [(f, f.replace("/", " / ")) for f in FEC_OPTS], "link",
+               "link restarts"),
+        Choice("VIDEO_FEC", "Video link", VIDEO_FEC_OPTS, "link", "applies at once"),
+        Info("Video FEC / MCS now", lambda m: m.video_fec_text()),
+        Choice("RC_RATE_HZ", "Stick rate", [(str(n), "%d Hz" % n) for n in (20, 25, 30, 40, 50, 100)], "link",
+               "sticks restart"),
         Info("Bandwidth", lambda m: m.cfg.get("BANDWIDTH", "")),
-        Info("Link ID", lambda m: m.cfg.get("LINK_ID", ""))])
+        Info("Link ID", lambda m: m.staged.get("LINK_ID", m.cfg.get("LINK_ID", ""))),
+        Action("New link ID", "new_link_id"),
+        Info("Camera radio", lambda m: m.cam_link_text()),
+        Info("Video signal", lambda m: m.link_text()),
+        Action("Save", "save")])
     labels = {"video0.size": "Resolution", "video0.fps": "Frame rate", "video0.bitrate": "Video bitrate",
               "video0.gopSize": "Keyframe interval", "video0.rcMode": "Bitrate mode",
               "video0.codec": "Codec", "image.mirror": "Mirror", "image.flip": "Flip",
@@ -375,6 +409,9 @@ def build_pages(camera):
         Choice("OSD_DIST_UNIT", "Distance", [("", "From units"), ("m", "m"), ("ft", "ft")], "osd"),
         Choice("OSD_SPEED_UNIT", "Speed", [("", "From units"), ("ms", "m/s"), ("kmh", "km/h"),
                                            ("mph", "mph"), ("kn", "kn")], "osd"),
+        Choice("OSD_BATT_TYPE", "Battery %", [("auto", "Flight ctrl"), ("lipo", "LiPo"),
+                                              ("liion", "Li-ion")], "osd"),
+        Choice("OSD_BATT_CELLS", "Battery cells", [("0", "Auto")] + [(str(i), "%dS" % i) for i in range(1, 15)], "osd"),
         Choice("OSD_TEXT_SIZE", "Text size", [("s", "Small"), ("m", "Medium"), ("l", "Large")], "osd"),
         Choice("OSD_BG", "Panels", [("dark", "Dark"), ("grey", "Grey"), ("blue", "Blue"),
                                     ("none", "None (text only)")], "osd"),
@@ -405,7 +442,7 @@ def build_pages(camera):
     if STOCK:
         pages["main"] = ("Solo settings", [Page("osd", "OSD look"), Page("ctrl", "Controller"),
                                            Page("params", "ArduPilot parameters"), Page("calib", "Calibration"),
-                                           Page("status", "Status"),
+                                           Page("lastpos", "Last position"), Page("status", "Status"),
                                            Action("Close", "close")])
         pages["ctrl"] = ("Controller", [ctrl[0],
                                         Choice("SOLO_BTN_A", "A click", SOLO_BTN_OPTS, "shotbtn", "on the Solo"),
@@ -419,6 +456,16 @@ def build_pages(camera):
     pages["params"] = ("ArduPilot parameters", list(PARAMS) + [
         Page("params_all", "All parameters"),
         Action("Save to vehicle", "save")])
+    # Last known position (Jon, 2026-12-15): read-only, from bin/last_pos.py's file.
+    pages["lastpos"] = ("Last position", [
+        Info("Latitude", lambda m: m.lastpos("lat")),
+        Info("Longitude", lambda m: m.lastpos("lon")),
+        Info("Altitude", lambda m: m.lastpos("alt")),
+        Info("Recorded", lambda m: m.lastpos("time")),
+        Info("Age", lambda m: m.lastpos("age")),
+        Info("GPS", lambda m: m.lastpos("gps")),
+        Info("Vehicle then", lambda m: m.lastpos("armed")),
+        Info("Map link", lambda m: "phone page, http://10.1.1.1/")])
     pages["status"] = ("Status", [
         Info("Mode", lambda m: "Solo-NG, OpenIPC camera"),
         Info("Video signal", lambda m: m.link_text()),
@@ -710,7 +757,8 @@ class Menu(object):
         # OpenIPC camera (bin/camera.py, over SSH in a thread)
         self.cam = {}             # camera settings as last read
         self.cam_job = None       # cam.Job running
-        self.cam_kind = ""        # "get" / "set"
+        self.cam_kind = ""        # "get" / "set" / "link"
+        self.link_force = False   # Ground station: camera didn't answer, next Save = controller only
         self.solo_btn = {}        # stock mode: the Solo's A / B settings (solo_buttons)
         # ArduPilot calibration (bin/calib.py); also driven by the phone page over CAL_PORT
         self.cal = calib.Calib(lambda f: self.out.append(("mav", f)), self.mav.sysid, self.mav.compid,
@@ -732,6 +780,14 @@ class Menu(object):
             b, t = it.key.split(".")
             key = "PLANE_MODE_BUTTONS" if it.where == "plane_mode" else "MODE_BUTTONS"
             return self.mode_buttons(key).get(b, {}).get(t, "")
+        if it.key == "MAV_FEC":
+            return "%s/%s" % (self.cfg.get("MAV_FEC_K", "1"), self.cfg.get("MAV_FEC_N", "1"))
+        if it.key == "CAMERA_CHANNEL":
+            return self.cfg.get("CAMERA_CHANNEL") or self.cfg.get("CHANNEL", "")
+        if it.key == "CAMERA_SEL":
+            return str(cam.cameras()[1])
+        if it.key == "VIDEO_FEC":
+            return self.cfg.get("VIDEO_FEC") or "auto"
         return self.cfg.get(it.key, "")
 
     def mode_buttons(self, key="MODE_BUTTONS"):
@@ -825,6 +881,37 @@ class Menu(object):
             return self.cfg["CAMERA_CHANNEL"]
         return self.cfg.get("CHANNEL", "")
 
+    def cam_link_text(self):
+        """Whether the camera is on the saved channel / width / link ID (bin/camera.py --sync)."""
+        run = cam.link_running()
+        if run is None:
+            return "--"
+        if not cam.link_changes(cam.link_wanted(self.cfg), run):
+            return "in step, ch %s" % run["CAMERA_CHANNEL"]
+        return "moving from ch %s" % run["CAMERA_CHANNEL"]
+
+    def lastpos(self, what):
+        p = last_pos.read()
+        if p is None:
+            return "No position yet" if what == "lat" else "--"
+        if what == "lat":
+            return "%.7f" % p["lat"]
+        if what == "lon":
+            return "%.7f" % p["lon"]
+        if what == "alt":
+            if p.get("alt_rel") is not None:
+                return "%.1f m above home" % p["alt_rel"]
+            return "%.1f m MSL" % p["alt_msl"] if p.get("alt_msl") is not None else "--"
+        if what == "time":
+            return last_pos.time_text(p.get("time"))
+        if what == "age":
+            return last_pos.age_text(p.get("time")) or "--"
+        if what == "gps":
+            return "%s, %s sats" % (p["fix_name"] or "--", "--" if p.get("sats") is None else p["sats"])
+        if what == "armed":
+            return "armed (flying)" if p.get("armed") else "disarmed"
+        return ""
+
     def ctrl_temp(self):
         try:
             return "%.0f \xb0C" % (int(open("/sys/class/thermal/thermal_zone0/temp").read()) / 1000.0)
@@ -846,6 +933,19 @@ class Menu(object):
                 continue
             best = r if best is None else max(best, r)
         return "%d dBm" % best if best is not None else "no video link"
+
+    def video_fec_text(self):
+        """The camera's video FEC as bin/fec_ctl.py last saw it."""
+        try:
+            d = dict(l.split("=", 1) for l in open(FEC_STATUS).read().split("\n") if "=" in l)
+        except IOError:
+            return "--"
+        if d.get("active") != "1":
+            return "--"
+        if d.get("connected") != "1":
+            return "camera not reached"
+        cam = (d.get("camera") or "--").replace("mcs", "MCS ")
+        return cam + ((", score " + d["score"]) if d.get("score") else "")
 
     def fec_text(self):
         p = (self.wfb().get("pkt") or {})
@@ -928,7 +1028,7 @@ class Menu(object):
         now = now or time.time()
         self.stack.append((self.page, self.sel, self.top))
         self.page, self.sel, self.top = page, 0, 0
-        self.staged, self.warned = {}, False
+        self.staged, self.warned, self.link_force = {}, False, False
         self.reload()
         if page == "camera":
             self.cam_get(now)
@@ -1000,7 +1100,15 @@ class Menu(object):
             return
         self.staged[it.key] = nv
         self.warned = False
-        if it.note:
+        clash = None
+        if it.key == "CAMERA_CHANNEL":
+            try:
+                clash = cam.channel_clash(nv)
+            except Exception as e:
+                log("channel_clash: %s" % e)
+        if clash:
+            self.say("%s: both on = interference" % clash, "w", now)
+        elif it.note:
             self.say("Save to apply (%s)" % it.note, "", now)
 
     def select(self, now):
@@ -1049,6 +1157,13 @@ class Menu(object):
         self.staged = {}
         self.warned = False
 
+    def act_new_link_id(self, now):
+        """Ground station page: a random link ID of this controller's own, staged for Save
+        (which moves the camera to it first, as a new channel)."""
+        self.staged["LINK_ID"] = str(cam.new_link_id([self.cfg.get("LINK_ID", "")]))
+        self.warned = False
+        self.say("Save to apply (camera too)", "", now)
+
     def act_settings(self, now):
         self.say("Browser setup: video pauses", "w", now)
         spawn(["sh", BASE + "/settings-mode.sh", "on"])
@@ -1078,6 +1193,9 @@ class Menu(object):
             self.pjob, self.psaved, self.pfailed = None, 0, []
             self.say("Sending to the vehicle...", "", now)
             self.next_pjob(now)
+            return
+        if self.page == "video":
+            self.save_link(now)
             return
         if self.page in ("buttons", "plane_buttons"):
             key = "PLANE_MODE_BUTTONS" if self.page == "plane_buttons" else "MODE_BUTTONS"
@@ -1120,6 +1238,79 @@ class Menu(object):
                 if restart:
                     spawn(["sh", BASE + "/settings-mode.sh", "apply"])
 
+    def save_link(self, now):
+        """Ground station page. A new link channel goes to the camera first (its radio restarts
+        on it), then to openipc.conf and this radio; if the camera doesn't answer, a second
+        Save changes the controller only (for a camera already moved to that channel).
+        A new link ID goes the same way. Another camera chosen: the link moves to the one
+        it is on (nothing is sent to a camera)."""
+        sel = self.staged.pop("CAMERA_SEL", None)
+        if sel is not None and int(sel) != cam.cameras()[1]:
+            try:
+                vals = cam.choose(int(sel))
+            except cam.Bad as e:
+                self.say("Not switched: %s" % e, "b", now)
+                return
+            if not self.write_conf(vals, now):
+                return
+            self.cam = {}       # the other camera's settings
+            self.say("%s chosen: link restarts" % cam.cameras()[0][int(sel)]["name"], "g", now)
+            if self.camera:
+                spawn(["sh", BASE + "/settings-mode.sh", "relink"])
+            if not self.staged:
+                return
+        ch = self.staged.get("CAMERA_CHANNEL")
+        if ch is not None and ch == (self.cfg.get("CAMERA_CHANNEL") or self.cfg.get("CHANNEL")):
+            del self.staged["CAMERA_CHANNEL"]       # stepped away and back: unchanged
+            ch = None
+        lid = self.staged.get("LINK_ID")
+        if lid is not None and lid == self.cfg.get("LINK_ID"):
+            del self.staged["LINK_ID"]
+            lid = None
+        if (ch is not None or lid is not None) and self.camera and not self.link_force:
+            if self.cam_job is not None:
+                self.say("Camera busy: try again", "w", now)
+                return
+            want = cam.link_wanted(dict(self.cfg, **dict((k, self.staged[k]) for k in
+                                                         ("CAMERA_CHANNEL", "LINK_ID") if k in self.staged)))
+            changes = cam.link_changes(want, cam.link_running() or cam.link_wanted(self.cfg))
+            if changes:
+                self.cam_kind = "link"
+                self.cam_job = cam.Job(cam.set_, changes, dict(self.cam))
+                self.say("Moving the camera to %s..." % ("channel %s" % ch if ch else "link ID %s" % lid), "", now)
+                return
+        self.link_conf(now)
+
+    def link_conf(self, now):
+        """Write the Ground station page to openipc.conf and restart what uses it."""
+        st = dict(self.staged)
+        if not st:
+            self.say("Nothing changed", "", now)
+            return
+        conf = dict((k, v) for k, v in st.items() if k != "MAV_FEC")
+        if "MAV_FEC" in st:
+            conf["MAV_FEC_K"], conf["MAV_FEC_N"] = st["MAV_FEC"].split("/")
+        if not self.write_conf(conf, now):
+            return
+        self.staged, self.link_force = {}, False
+        radio = [k for k in st if k in ("CAMERA_CHANNEL", "MAV_MCS", "MAV_FEC")]
+        if ("CAMERA_CHANNEL" in st or "LINK_ID" in st) and self.camera:
+            try:
+                cam.write_running(cam.link_wanted(self.cfg))     # the camera is there now
+            except (IOError, OSError) as e:
+                log("camera-link.conf: %s" % e)
+            self.say("Saved: link restarts on %s" % ("channel %s" % st["CAMERA_CHANNEL"] if "CAMERA_CHANNEL" in st
+                                                     else "link ID %s" % st["LINK_ID"]), "g", now)
+            spawn(["sh", BASE + "/settings-mode.sh", "relink"])
+        elif radio and self.camera:
+            self.say("Saved: the uplink restarts now", "g", now)
+            spawn(["sh", BASE + "/settings-mode.sh", "radio"])
+        elif "RC_RATE_HZ" in st:
+            self.say("Saved: the sticks restart now", "g", now)
+            spawn(["sh", BASE + "/settings-mode.sh", "apply"])
+        else:
+            self.say("Saved", "g", now)
+
     def write_conf(self, changes, now, quiet=False):
         if ss is None:
             self.cfg.update(changes)
@@ -1158,6 +1349,15 @@ class Menu(object):
                 log("camera: %s" % res)
                 if self.page == "camera":
                     self.say("Camera: %s" % res, "b", now)
+            return True
+        if kind == "link":
+            if ok:
+                self.cam.update(job.args[0])
+                log("camera link %s" % res)
+                self.link_conf(now)
+            else:
+                self.link_force = True
+                self.say("Camera: %s. Save again: controller only" % res, "b", now)
             return True
         if ok:
             sent = job.args[0]

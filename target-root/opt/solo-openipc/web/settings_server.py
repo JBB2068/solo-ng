@@ -29,25 +29,32 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib
 
 BASE = "/opt/solo-openipc"
 CONF = BASE + "/etc/openipc.conf"
 KEYDIR = BASE + "/keys"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "bin"))
+import camera_fw       # which firmware belongs on which camera
 import solo_holds      # stock mode: the Solo's A / B click and hold settings
+import camera as cam   # the cameras this controller knows (each on its own link ID)
+import last_pos        # the vehicle's last known GPS position (finding a lost drone)
 RC_STATUS = "/var/run/solo-openipc-rc.status"
 SETTINGS_FLAG = "/var/run/solo-openipc-settings"
 NG_FLAG = "/var/run/solo-openipc-ng"         # solo-ng-mode.sh: exists in Solo-NG mode
 VIDEO_RUN = "/var/run/solo-openipc-video.run"
 CAMERA_FLAG = "/var/run/solo-openipc-camera"  # Solo-NG with an OpenIPC camera, no Solo
-CAMERA_FW = "/log/solo-openipc/camera-fw/openipc.ssc30kq-nor-wfbng.tgz"
 CAMERA_FLASH_FLAG = "/var/run/solo-openipc-flash-camera"
 # VEHICLE in openipc.conf (docs/vehicle-choice.md): how the controller starts at power-on.
 #   solo = Stock SoloLink, camera = OpenIPC 5 GHz (WFB-NG, needs the WLE200NX),
 #   ask = choose on the controller screen (bin/boot_ask.py). An old saved solo_ng
 #   (WFB-NG with the Solo, deleted 2026-12-13) reads as solo.
 VEHICLES = ["solo", "camera", "ask"]
+# VIDEO_FEC (bin/fec_ctl.py, docs/video-fec.md): auto = adaptive FEC, alink = OpenIPC adaptive
+# link (bitrate, MCS and FEC), or a fixed camera FEC k/n.
+VIDEO_FECS = ["auto", "alink", "8/9", "8/10", "8/12", "8/14", "8/16"]
+FEC_STATUS = "/var/run/solo-openipc-fec"
 PORT = 8080
 
 # Channels the page accepts (the camera uses 5 GHz: the WLE200NX).
@@ -87,6 +94,8 @@ OSD_CHOICES = {
     "OSD_UNITS": ["metric", "imperial"],
     "OSD_DIST_UNIT": ["", "m", "ft"],
     "OSD_SPEED_UNIT": ["", "kmh", "ms", "mph", "kn"],
+    "OSD_BATT_TYPE": ["auto", "lipo", "liion"],
+    "OSD_BATT_CELLS": [str(i) for i in range(15)],
     "OSD_TEXT_SIZE": ["s", "m", "l"],
     "OSD_BG": ["none", "dark", "grey", "blue"],
 }
@@ -202,8 +211,10 @@ def validate(d):
             out[k] = str(as_int(v, 0, 7, k))
         elif k in ("MAV_FEC_K", "MAV_FEC_N"):
             out[k] = str(as_int(v, 1, 32, k))
+        elif k == "VIDEO_FEC":
+            out[k] = choice(v, VIDEO_FECS, k)
         elif k == "RC_RATE_HZ":
-            out[k] = str(as_int(v, 20, 50, k))
+            out[k] = str(as_int(v, 20, 100, k))
         elif k == "RC_MAP":
             items = list(v)
             if len(items) != 8:
@@ -313,7 +324,8 @@ def settings_view(cfg):
         "MAV_MCS": cfg.get("MAV_MCS", "0"),
         "MAV_FEC_K": cfg.get("MAV_FEC_K", "1"),
         "MAV_FEC_N": cfg.get("MAV_FEC_N", "2"),
-        "RC_RATE_HZ": cfg.get("RC_RATE_HZ", "50"),
+        "RC_RATE_HZ": cfg.get("RC_RATE_HZ", "100"),
+        "VIDEO_FEC": cfg.get("VIDEO_FEC", "auto") if cfg.get("VIDEO_FEC", "auto") in VIDEO_FECS else "auto",
         "RC_MAP": cfg.get("RC_MAP", "roll pitch throttle yaw mode tilt ignore paddle").split(),
         "RC_REVERSE": [int(x) for x in cfg.get("RC_REVERSE", "").split() if x.isdigit()],
         "RC_TRIM": ints(cfg.get("RC_TRIM", ""), 8, 0),
@@ -336,6 +348,8 @@ def settings_view(cfg):
         "OSD_UNITS": cfg.get("OSD_UNITS", "metric"),
         "OSD_DIST_UNIT": cfg.get("OSD_DIST_UNIT", ""),
         "OSD_SPEED_UNIT": cfg.get("OSD_SPEED_UNIT", ""),
+        "OSD_BATT_TYPE": cfg.get("OSD_BATT_TYPE", "auto"),
+        "OSD_BATT_CELLS": cfg.get("OSD_BATT_CELLS", "0"),
         "OSD_TEXT_SIZE": cfg.get("OSD_TEXT_SIZE", "m"),
         "OSD_BG": cfg.get("OSD_BG", "dark"),
         "OSD_BG_OPACITY": cfg.get("OSD_BG_OPACITY", "50"),
@@ -422,19 +436,29 @@ def status():
         "procs": procs,
         "keys": key_info(),
         "camera_fw": camera_fw_info(),
+        "video_fec": fec_status(),
+        "last_position": last_pos.read(),
+        "now": time.time() if last_pos.clock_ok(time.time()) else None,
     }
+
+
+def fec_status():
+    """bin/fec_ctl.py's status: mode, want, camera (k/n the camera reports), connected, error."""
+    d = {}
+    for line in tail(FEC_STATUS):
+        if "=" in line:
+            k, v = line.split("=", 1)
+            d[k] = v
+    return d
 
 
 def camera_fw_info():
-    if not os.path.isfile(CAMERA_FW):
-        return {"staged": False}
-    st = os.stat(CAMERA_FW)
-    return {
-        "staged": True,
-        "name": os.path.basename(CAMERA_FW),
-        "size": st.st_size,
-        "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
-    }
+    files = []
+    for n in camera_fw.staged():
+        st = os.stat(os.path.join(camera_fw.DIR, n))
+        files.append({"name": n, "for": camera_fw.CHIPS[camera_fw.chip_of(n)], "size": st.st_size,
+                      "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))})
+    return {"staged": bool(files), "files": files}
 
 
 def phy_channels():
@@ -558,6 +582,63 @@ def tlog_list():
     return media_list(tlog_dir(), ".tlog")
 
 
+# Stock SoloLink mode: the stock controller software keeps its own telemetry log of the
+# Solo in /log/solo.tlog (rotated .1 .. .9). Download only; they belong to the stock side.
+STOCK_TLOG_RE = re.compile(r"^solo\.tlog(\.[0-9]+)?$")
+
+
+def stock_tlog_list():
+    files = []
+    for fn in os.listdir("/log"):
+        p = os.path.join("/log", fn)
+        if STOCK_TLOG_RE.match(fn) and os.path.isfile(p):
+            st = os.stat(p)
+            files.append({"name": fn, "size": st.st_size, "mtime": st.st_mtime})
+    files.sort(key=lambda x: x["mtime"], reverse=True)
+    return {"files": files}
+
+
+# Stock SoloLink mode: the paired Solo's own flight logs (dataflash logs in /log/dataflash,
+# telemetry logs /log/*.tlog*), listed and streamed over the controller's SSH login to the
+# Solo (solo_holds). Read only: nothing on the Solo is changed.
+SOLO_LIST_PY = r"""
+import os, json
+out = []
+for d in ("/log/dataflash", "/log"):
+    try:
+        names = os.listdir(d)
+    except OSError:
+        continue
+    for n in names:
+        p = os.path.join(d, n)
+        if d == "/log" and ".tlog" not in n:
+            continue
+        if os.path.isfile(p):
+            st = os.stat(p)
+            out.append([p, st.st_size, int(st.st_mtime)])
+print(json.dumps(out))
+"""
+SOLO_LOG_RE = re.compile(r"^/log/(dataflash/)?[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def solo_logs():
+    """{"files": [{name, size, mtime}]} or {"files": [], "error": text}."""
+    try:
+        # OpenIPC camera mode points solo.ip at 127.0.0.1 (the loopback NAT): that is the
+        # controller itself, not a Solo
+        if solo_holds.solo_ip().startswith("127."):
+            raise solo_holds.SoloError("no Solo in OpenIPC camera mode")
+        rows = json.loads(solo_holds.run("python -", SOLO_LIST_PY))
+    except (solo_holds.SoloError, ValueError), e:
+        return {"files": [], "error": str(e)}
+    files = []
+    for p, size, mtime in rows:
+        if SOLO_LOG_RE.match(p):
+            files.append({"name": p[len("/log/"):], "size": size, "mtime": mtime})
+    files.sort(key=lambda x: x["mtime"], reverse=True)
+    return {"files": files}
+
+
 # ------------------------------------------------------------------ HTTP
 
 class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
@@ -579,6 +660,10 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
         if not pin:
             return True
         given = self.headers.getheader("X-PIN") or ""
+        if not given:
+            # plain download links can't send X-PIN: the page also keeps it in a cookie
+            m = re.search(r"(?:^|;\s*)solong_pin=([^;]*)", self.headers.getheader("Cookie") or "")
+            given = urllib.unquote(m.group(1)) if m else ""
         if same(given, pin):
             return True
         self.reply(401, {"error": "PIN required"})
@@ -617,6 +702,10 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
         elif path == "/api/calib":
             if self.pin_ok():
                 self.reply(200, calib_query())
+        elif path == "/api/cameras":
+            if self.pin_ok():
+                cams, act = cam.cameras()
+                self.reply(200, {"cameras": cams, "active": act})
         elif path == "/api/solo_buttons":
             # stock mode: A / B click (shotmanager) and short / long hold (extSettings.conf)
             if self.pin_ok():
@@ -630,6 +719,26 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
         elif path == "/api/tlog":
             if self.pin_ok():
                 self.reply(200, tlog_list())
+        elif path == "/api/stocktlog":
+            if self.pin_ok():
+                self.reply(200, stock_tlog_list())
+        elif path.startswith("/api/stocktlog/file/"):
+            if not self.pin_ok():
+                return
+            name = urllib.unquote(path[len("/api/stocktlog/file/"):])
+            p = os.path.join("/log", name)
+            if not STOCK_TLOG_RE.match(name) or not os.path.isfile(p):
+                self.reply(404, {"error": "file not found"})
+                return
+            n = STOCK_TLOG_RE.match(name).group(1)       # "solo.tlog.3" -> "controller-solo-3.tlog"
+            self.send_file(p, "application/octet-stream",
+                           "controller-solo%s.tlog" % (n.replace(".", "-") if n else ""))
+        elif path == "/api/solo/logs":
+            if self.pin_ok():
+                self.reply(200, solo_logs())
+        elif path.startswith("/api/solo/file/"):
+            if self.pin_ok():
+                self.solo_file(urllib.unquote(path[len("/api/solo/file/"):]))
         elif path.startswith("/api/dvr/file/") or path.startswith("/api/tlog/file/"):
             if not self.pin_ok():
                 return
@@ -643,19 +752,7 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
             if not name.endswith(ext) or not os.path.isfile(p):
                 self.reply(404, {"error": "file not found"})
                 return
-            sz = os.path.getsize(p)
-            self.send_response(200)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(sz))
-            self.send_header("Content-Disposition", "attachment; filename=%s" % name)
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            with open(p, "rb") as fp:
-                while True:
-                    chunk = fp.read(65536)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
+            self.send_file(p, ctype, name)
         elif path in ("/api/keys/gs.key", "/api/keys/drone.key"):
             if not self.pin_ok():
                 return
@@ -668,6 +765,70 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def send_file(self, p, ctype, fname):
+        """Send a local file as a download, 64 KB at a time (the controller is short of RAM)."""
+        sz = os.path.getsize(p)
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(sz))
+        self.send_header("Content-Disposition", "attachment; filename=%s" % fname)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        left = sz        # a file still being written may grow: send what was announced
+        with open(p, "rb") as fp:
+            while left > 0:
+                chunk = fp.read(min(65536, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
+    def solo_file(self, name):
+        """Stream one of solo_logs() from the Solo in 64 KB pieces."""
+        listing = solo_logs()
+        if listing.get("error"):
+            self.reply(502, {"error": "Solo: " + listing["error"]})
+            return
+        f = [x for x in listing["files"] if x["name"] == name]
+        if not f:        # only names the Solo just listed, so no path tricks
+            self.reply(404, {"error": "file not found"})
+            return
+        size = f[0]["size"]
+        fname = "solo-" + os.path.basename(name)
+        if name.startswith("dataflash/") and not fname.lower().endswith(".bin"):
+            fname += ".bin"      # dataflash.log is a .bin log: Mission Planner opens it by name
+        try:
+            p = solo_holds.popen("cat '/log/%s'" % name)
+        except solo_holds.SoloError, e:
+            self.reply(502, {"error": "Solo: %s" % e})
+            return
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Content-Disposition",
+                             "attachment; filename=%s" % fname)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            left = size      # a log still being written may grow: send the listed size
+            while left > 0:
+                chunk = p.stdout.read(min(65536, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+            if left:
+                log("solo log %s: %d bytes short" % (name, left))
+        except socket.error:
+            log("solo log %s: client went away" % name)
+        finally:
+            try:
+                p.kill()
+            except OSError:
+                pass
+            p.stdout.close()
+            p.wait()
+
     def do_POST(self):
         if not self.allowed() or not self.pin_ok():
             return
@@ -678,6 +839,32 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
                 write_conf(changes)
                 log("saved %s" % ", ".join(sorted(changes)))
                 self.reply(200, {"ok": True, "saved": sorted(changes)})
+            elif path == "/api/cameras":
+                # More than one camera (Jon, 2026-12-15): choose / add / remove / rename.
+                # choose and add change the link (LINK_ID, channel, width) to that camera's.
+                d = json.loads(self.body())
+                act = d.get("action")
+                try:
+                    if act == "choose":
+                        vals = cam.choose(int(d.get("index", -1)))
+                    elif act == "add":
+                        vals = cam.add(d.get("name", ""), d.get("link_id"))
+                    elif act == "remove":
+                        cam.remove(int(d.get("index", -1)))
+                        vals = None
+                    elif act == "rename":
+                        cam.rename(int(d.get("index", -1)), d.get("name", ""))
+                        vals = None
+                    else:
+                        raise Bad("unknown action")
+                except cam.Bad as e:
+                    raise Bad(str(e))
+                if vals:
+                    write_conf(validate(vals))
+                    run_bg(["sh", BASE + "/settings-mode.sh", "relink"])   # only while video runs
+                cams, a = cam.cameras()
+                log("cameras: %s -> camera %d of %d" % (act, a + 1, len(cams)))
+                self.reply(200, {"ok": True, "cameras": cams, "active": a})
             elif path == "/api/vehicle":
                 # Save VEHICLE (applies at boot); with "now", also switch this session:
                 # stock -> camera mode, or camera mode -> stock (never while armed).
@@ -775,45 +962,42 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
                 n = int(self.headers.get("Content-Length", "0"))
                 if n <= 0 or n > 24 * 1024 * 1024:
                     raise Bad("firmware archive must be 1 B to 24 MB (got %d)" % n)
-                fw_dir = os.path.dirname(CAMERA_FW)
-                if not os.path.isdir(fw_dir):
-                    os.makedirs(fw_dir)
-                tmp = CAMERA_FW + ".tmp"
-                f = open(tmp, "wb")
-                left = n
+                # "name (1).tgz" is what browsers make of a second download
+                name = re.sub(r" ?\(\d+\)(?=\.tgz$)", "", os.path.basename(self.headers.get("X-File-Name", "")))
+                if not camera_fw.chip_of(name):
+                    raise Bad("the file name says which camera it is for: expected openipc.ssc30kq-nor-wfbng.tgz, "
+                              "openipc.ssc338q-nor-wfbng.tgz or a board build like ssc338q_wfbng_runcam-wifilink-nor.tgz")
+                if not os.path.isdir(camera_fw.DIR):
+                    os.makedirs(camera_fw.DIR)
+                tmp = os.path.join(camera_fw.DIR, "upload.tmp")
                 try:
-                    while left > 0:
-                        chunk = self.rfile.read(min(65536, left))
-                        if not chunk:
-                            raise Bad("upload ended early")
-                        f.write(chunk)
-                        left -= len(chunk)
-                finally:
-                    f.close()
-                try:
-                    tf = tarfile.open(tmp, "r:gz")
+                    f = open(tmp, "wb")
+                    left = n
                     try:
-                        names = set(tf.getnames())
+                        while left > 0:
+                            chunk = self.rfile.read(min(65536, left))
+                            if not chunk:
+                                raise Bad("upload ended early")
+                            f.write(chunk)
+                            left -= len(chunk)
                     finally:
-                        tf.close()
-                    for req in ("uImage.ssc30kq", "rootfs.squashfs.ssc30kq"):
-                        if req not in names:
-                            raise Bad("archive missing %s (expected openipc.ssc30kq-nor-wfbng.tgz)" % req)
-                except (tarfile.TarError, OSError), e:
+                        f.close()
                     try:
+                        camera_fw.unpack(tmp, name)
+                    except camera_fw.BadFirmware, e:
+                        raise Bad(str(e))
+                    os.rename(tmp, os.path.join(camera_fw.DIR, name))
+                finally:
+                    if os.path.exists(tmp):
                         os.remove(tmp)
-                    except OSError:
-                        pass
-                    raise Bad("invalid .tgz firmware archive: %s" % e)
-                os.rename(tmp, CAMERA_FW)
-                log("staged camera firmware %s (%d bytes)" % (CAMERA_FW, n))
+                log("staged camera firmware %s (%d bytes)" % (name, n))
                 self.reply(200, {"ok": True, "camera_fw": camera_fw_info()})
             elif path == "/api/camera/flash":
                 if vehicle_armed():
                     self.reply(409, {"error": ARMED_MSG})
                     return
-                if not os.path.isfile(CAMERA_FW):
-                    self.reply(400, {"error": "no camera firmware staged; upload openipc.ssc30kq-nor-wfbng.tgz first"})
+                if not camera_fw.staged():
+                    self.reply(400, {"error": "no camera firmware on the controller: upload it first"})
                     return
                 cfg = read_conf()
                 cam_ch = cfg.get("CAMERA_CHANNEL", cfg.get("CHANNEL", "161"))

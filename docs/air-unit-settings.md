@@ -120,6 +120,53 @@ Usable video rate is roughly PHY rate x 8/12 minus ~15 % overhead. Raise one ste
 | 2 | 19.5 Mbps | ~11 Mbps | 720p60 at 8 Mbps, 1080p30 at 8 Mbps |
 | 3 | 26 Mbps | ~14 Mbps | 1080p30 at 12 Mbps (max tested on the decoder) |
 
+## 6. One controller at a time (rc_lock)
+
+If two Solo-NG controllers share the camera's key, link_id and channel, both can send sticks. `rc_lock` on the camera
+makes sure only one of them flies it:
+
+- The first controller whose `RC_CHANNELS_OVERRIDE` arrives holds the sticks (the **lock**).
+- **While the vehicle is armed**, sticks (`RC_CHANNELS_OVERRIDE` and `MANUAL_CONTROL`) from any other controller are
+  dropped. The holder can drop out and come back (reboot, out of range) and is still the holder.
+- The lock is released **only when the vehicle disarms** (`HEARTBEAT` `base_mode` bit 7, `MAV_MODE_FLAG_SAFETY_ARMED`,
+  goes to 0). The next controller to send sticks takes it.
+- While disarmed, a holder that has been silent for 1.5 s also gives way, so a second controller can take over on the bench.
+  Until the camera has heard the first autopilot heartbeat (after a camera reboot), the vehicle is treated as armed.
+- Everything else (heartbeats, mode commands, parameters, a GCS forwarded by `MAV_GCS_FWD`) passes untouched, both ways.
+
+How a controller is recognised: every controller's packets leave the camera's `wfb_rx` from 127.0.0.1, so the IP address
+cannot tell them apart. `rc_lock` uses the MAVLink sysid/compid of the overrides instead. All controllers use sysid 255
+(`SYSID_MYGCS`), so each Solo-NG controller gets its own `GCS_COMPID`: the first time camera mode starts, `start-rc.sh`
+replaces the old shared default 190 with a value from 200-249 derived from the Wi-Fi MAC and saves it in `openipc.conf`.
+ArduPilot only checks the sysid for overrides. Two controllers can land on the same number (about 1 in 50); then set
+`GCS_COMPID` by hand on one of them.
+
+Where it sits on the camera (`/usr/bin/wifibroadcast`, `start_telemetry()`; original kept as `wifibroadcast.bak`):
+
+```
+uplink    wfb_rx -p 144 -> 127.0.0.1:14550 -> rc_lock -> 14549 -> mavfwd -> FC serial
+downlink  FC serial -> mavfwd -> 14553 -> rc_lock -> 14551 -> wfb_tx -p 16
+```
+
+`rc_lock` (`build/rc_lock/rc_lock.c`, static ARMv7, ~360 KB) runs in a respawn loop and logs to syslog (`logread | grep rc_lock`).
+Live state: `cat /tmp/rc_lock.status` (armed, lock holder `sysid/compid`, passed/dropped counts).
+
+Install or update (on the bench, disarmed: it restarts the camera's radio for a few seconds), from the repo root:
+
+```sh
+make -C build/rc_lock arm test                 # rc_lock.arm + the PC bench test
+scp -O build/rc_lock/rc_lock.arm scripts/camera/install-rc-lock.sh root@CAMERA:/tmp/
+ssh root@CAMERA 'sh /tmp/install-rc-lock.sh /tmp/rc_lock.arm'
+ssh root@CAMERA 'sh /tmp/install-rc-lock.sh --undo'    # back to plain mavfwd
+```
+
+A camera flashed again (sysupgrade) loses it; install it again.
+
+Limit: this works at the MAVLink level. At the radio level, two controllers transmitting on the same link_id and key
+still disturb each other's uplink (the camera's `wfb_rx` follows one transmitter's session at a time), so the holder's
+sticks can arrive less often while a second controller is transmitting. Keep a second controller off, or on another
+link_id, while flying.
+
 ## Ground side summary
 
 1. `gs.key` is already on the controller (`/opt/solo-openipc/keys/gs.key`).

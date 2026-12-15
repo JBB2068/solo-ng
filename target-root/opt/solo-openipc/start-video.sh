@@ -16,8 +16,7 @@
 BASE=/opt/solo-openipc
 . $BASE/etc/openipc.conf
 . $BASE/lib.sh
-# Camera mode: the camera's own channel (lib.sh camera_channel)
-[ -e /var/run/solo-openipc-camera ] && [ -n "$CAMERA_CHANNEL" ] && CHANNEL=$CAMERA_CHANNEL
+# Camera mode: lib.sh camera_link has set the channel / width / link ID the camera is on.
 
 RADIO=1
 while [ $# -gt 0 ]; do
@@ -128,7 +127,8 @@ echo "decoder loop pid $!"
     zero_streak=0
     while [ -e /var/run/solo-openipc-video.run ]; do
         sleep 1
-        pkts=$(grep '	PKT	' $LOG_DIR/wfb_rx-video.log 2>/dev/null | tail -n 1 | awk -F'\t' '{split($3,a,":"); print a[1]}')
+        # Only the end: the log grows to many MB, and reading it all took 1.6 s of CPU each time.
+        pkts=$(tail -c 4096 $LOG_DIR/wfb_rx-video.log 2>/dev/null | grep '	PKT	' | tail -n 1 | awk -F'\t' '{split($3,a,":"); print a[1]}')
         [ -n "$pkts" ] || continue
         if [ "$pkts" -eq 0 ] 2>/dev/null; then
             zero_streak=$((zero_streak + 1))

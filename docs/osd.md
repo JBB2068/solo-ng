@@ -133,6 +133,8 @@ phone page it shows the next time video starts (the page and the video can't use
 | `OSD_UNITS` | metric | or imperial: the default for the three below |
 | `OSD_DIST_UNIT` | (from `OSD_UNITS`) | `m` (m, km, m/s) or `ft` (ft, mi, ft/s): altitude, home distance, climb |
 | `OSD_SPEED_UNIT` | (from `OSD_UNITS`: m/s or mph) | `ms`, `kmh`, `mph` or `kn` |
+| `OSD_BATT_TYPE` | auto | Battery %. `auto`: the flight controller's percent (Solo smart battery, or `BATT_CAPACITY`), else a LiPo estimate from the voltage. `lipo` (3.30 to 4.20 V per cell) or `liion` (3.00 to 4.20 V per cell): always from the pack voltage, shown as `~NN%` |
+| `OSD_BATT_CELLS` | 0 | Cells in series for the voltage estimate. 0 = from the highest voltage seen (4.35 V/cell); set it for Li-ion packs that may be connected part-charged |
 | `OSD_TEXT_SIZE` | m | panels: 0.85x, 1x, 1.25x; classic: `s` 16x28, `m` 20x36, `l` 24x45 px characters |
 | `OSD_BG` | dark | panel / box colour: `dark`, `grey`, `blue` or `none` (panels: text only) |
 | `OSD_OPACITY` | 65 | panels: 10-100 %, the whole overlay over the video |

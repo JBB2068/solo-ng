@@ -29,6 +29,9 @@
 #   OSD_UNITS       metric | imperial    default for the two below
 #   OSD_DIST_UNIT   m | ft               altitude, home distance, climb rate
 #   OSD_SPEED_UNIT  ms | kmh | mph | kn  ground speed (metric default m/s, as hdmi_osd)
+#   OSD_BATT_TYPE   auto | lipo | liion  battery %: flight controller's (auto), or from the
+#                                        voltage with the LiPo / Li-ion curve (as hdmi_osd)
+#   OSD_BATT_CELLS  0..14                cells in series, 0 = from the voltage
 #
 #   osd.py            run (start-video.sh starts it when OSD=1)
 #   osd.py --demo     draw changing sample values, no MAVLink needed
@@ -56,6 +59,7 @@ CONF = "/opt/solo-openipc/etc/openipc.conf"
 DEFAULTS = {"OSD_PORT": "14650", "TARGET_SYSID": "1", "LOG_DIR": "/log/solo-openipc",
             "SPLASH": "/opt/solo-openipc/share/solo-ng.fb.gz", "OSD_MARGIN": "40",
             "OSD_UNITS": "metric", "OSD_DIST_UNIT": "", "OSD_SPEED_UNIT": "",
+            "OSD_BATT_TYPE": "auto", "OSD_BATT_CELLS": "0",
             "OSD_TEXT_SIZE": "m", "OSD_BG": "dark",
             "OSD_BG_OPACITY": "50"}
 
@@ -125,6 +129,29 @@ def rgb565(c):
     return struct.pack("<H", ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3))
 
 
+# ------------------------------------------------------------------ battery
+
+# Per-cell resting voltage for 0, 5, ... 100 % (the same tables as hdmi_osd).
+VT_LIPO = (3.30, 3.61, 3.69, 3.71, 3.73, 3.75, 3.77, 3.79, 3.80, 3.82, 3.84,
+           3.85, 3.87, 3.91, 3.95, 3.98, 4.02, 4.08, 4.11, 4.15, 4.20)
+VT_LIION = (3.00, 3.10, 3.20, 3.27, 3.33, 3.39, 3.44, 3.49, 3.54, 3.58, 3.62,
+            3.67, 3.72, 3.77, 3.82, 3.87, 3.93, 3.99, 4.05, 4.12, 4.20)
+
+
+def volt_pct(volt, cells, liion):
+    """Battery % from the pack voltage, or None when there is none."""
+    if volt is None or volt < 2.5 or cells < 1:
+        return None
+    vt = VT_LIION if liion else VT_LIPO
+    vc = volt / cells
+    if vc <= vt[0]:
+        return 0
+    for i in range(1, len(vt)):
+        if vc <= vt[i]:
+            return (i - 1) * 5 + int((vc - vt[i - 1]) / (vt[i] - vt[i - 1]) * 5 + 0.5)
+    return 100
+
+
 # ------------------------------------------------------------------ style
 
 class Style(object):
@@ -138,6 +165,13 @@ class Style(object):
         self.dist_u = pick("OSD_DIST_UNIT", ("m", "ft"), "ft" if imperial else "m")
         self.speed_u = pick("OSD_SPEED_UNIT", ("kmh", "ms", "mph", "kn"), "mph" if imperial else "ms")
         self.size = pick("OSD_TEXT_SIZE", ("s", "m", "l"), "m")
+        self.batt_type = pick("OSD_BATT_TYPE", ("auto", "lipo", "liion"), "auto")
+        try:
+            self.batt_cells = int(cfg.get("OSD_BATT_CELLS") or 0)
+        except ValueError:
+            self.batt_cells = 0
+        if not 0 <= self.batt_cells <= 14:
+            self.batt_cells = 0
         bg = pick("OSD_BG", ("none", "dark", "grey", "blue"), "dark")
         try:
             op = max(0, min(100, int(cfg.get("OSD_BG_OPACITY") or 0)))
@@ -445,6 +479,7 @@ class Vehicle(object):
         self.volt = None
         self.curr = None
         self.batt = None
+        self.cells = 0       # auto cell count for the voltage-based battery %
         self.fix = None
         self.sats = None
         self.lat = self.lon = None
@@ -665,14 +700,23 @@ class Screen(object):
                            ("  LOST ", DIM), ("%d" % link.lost, RED if link.lost else WHITE)])
 
         if not tele:
+            veh.cells = 0        # maybe a new pack next
             self.batt.set(None)
             self.mid.set(None)
             self.gps.set(None)
         else:
             spans = []
-            if veh.batt is not None:
-                bc = GREEN if veh.batt > 30 else (AMBER if veh.batt > 15 else RED)
-                spans += [(I_BATT, bc), (" %d" % veh.batt, bc), ("%", DIM)]
+            pct, est = veh.batt, False
+            if st.batt_type != "auto" or pct is None:
+                cells = st.batt_cells
+                if not cells and veh.volt is not None and veh.volt >= 2.5:
+                    # highest count the voltage needs (4.35 V/cell), kept as the pack drains
+                    veh.cells = max(veh.cells, int(math.ceil(veh.volt / 4.35)))
+                    cells = veh.cells
+                pct, est = volt_pct(veh.volt, cells, st.batt_type == "liion"), True
+            if pct is not None:
+                bc = GREEN if pct > 30 else (AMBER if pct > 15 else RED)
+                spans += [(I_BATT, bc), ((" ~%d" if est else " %d") % pct, bc), ("%", DIM)]
             if veh.volt is not None:
                 spans += [("  %.1f" % veh.volt, WHITE), ("V", DIM)]
             if veh.curr is not None:

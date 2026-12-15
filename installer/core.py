@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 
+import camera
 import engine
 import link
 import pack
@@ -16,22 +17,45 @@ from pack import md5
 ROOT = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))    # payload/, firmware/, ...
 if os.path.isdir(os.path.join(ROOT, "files")):           # Mac: all of them in one folder of the app
     ROOT = os.path.realpath(os.path.join(ROOT, "files"))
-INTRO = ("This installs Solo-NG on your 3DR Solo controller, and puts Open Solo 4 on the Solo if it needs it.\n\n"
+INTRO = ("This installs Solo-NG on your 3DR Solo controller. First it asks what you want to use the "
+         "controller for: the Solo only, an OpenIPC camera only, or both.\n\n"
          "1.  Take the PROPS OFF.\n"
-         "2.  Switch on the Solo and the controller, batteries at least half full.\n"
+         "2.  Switch on the controller, and the Solo if you use one. Batteries at least half full.\n"
          "3.  %(start)s\n\n"
+         "Solo-NG needs Open Solo 4. Where the controller or the Solo still runs older software, the setup "
+         "offers to update it (it asks first). OpenIPC only leaves the Solo alone.\n\n"
          "The %(pc)s is offline meanwhile. Only one controller may be switched on.")
-DONE = {
-    "solo": "Solo-NG is installed on the controller.\n\n"
-            "With the Solo it works as a normal Solo controller. With the 5 GHz card fitted it can also fly "
-            "an OpenIPC camera: choose OpenIPC 5 GHz on its settings page (http://10.1.1.1/).\n\n"
-            "Before you fly: with the PROPS OFF, check that every stick moves the right way.",
-    "camera": "Solo-NG is installed on the controller.\n\n"
-              "It uses the radio key that OpenIPC cameras come with, which is public: make your own "
-              "once everything works.\n\n"
-              "Before you fly: with the PROPS OFF, check that every stick moves the right way.",
+PICK = "Tick what you want to install."           # the window with tick boxes (Windows, Mac)
+PREPARE = ("Before you start: take the PROPS OFF. Switch on the controller, with the battery at least half "
+           "full. The Solo only has to be on if the controller does not have Open Solo 4 yet, or to check the Solo too. Only one controller may be switched on.\n\n"
+           "%(start)s The %(pc)s is offline meanwhile. Solo-NG needs Open Solo 4: where older software runs, the "
+           "setup offers to update it and asks first.")
+_CHECK = "\n\nBefore you fly: with the PROPS OFF, check that every stick moves the right way."
+_KEY = ("\n\nOpenIPC uses the radio key that OpenIPC cameras come with, which is public: make your own "
+        "once everything works.")
+DONE = {      # by the owner's choice (engine.MODES)
+    "solo": "Solo-NG is installed on the controller, set up for the Solo.\n\n"
+            "It starts as a normal Solo controller. OpenIPC is off; to use an OpenIPC camera later, fit the "
+            "5 GHz card and change the power-on mode on the settings page (http://10.1.1.1/)." + _CHECK,
+    "camera": "Solo-NG is installed on the controller, set up for an OpenIPC camera.\n\n"
+              "At power-on it goes straight into OpenIPC 5 GHz mode." + _KEY + _CHECK,
+    "both": "Solo-NG is installed on the controller, set up for the Solo and an OpenIPC camera.\n\n"
+            "At power-on the controller's screen asks: A = Solo, B = OpenIPC camera. With no answer it "
+            "starts the one used last time. You can change this on the settings page (http://10.1.1.1/)."
+            + _KEY + _CHECK,
+    engine.FLASH: "The software on the controller was left as it is.",
 }
+NO_SOLO = ("\n\nNo Solo was connected, so it was not checked. If it runs something older than Open Solo 4, run this setup "
+           "again with the Solo on. If it doesn't connect by itself: ")
 CALIBRATE = "\nThe flight controller has new firmware: calibrate level and compass first."
+CAMERA = {
+    "done": "\n\nThe camera (%(name)s) has OpenIPC's WFB-NG firmware now, set up for this controller (channel %(channel)s). "
+            "Its old flash is saved in %(saved)s. Its transmit power is set low for the bench: raise it on the "
+            "HDMI menu's camera page before you fly.",
+    "setup": "\n\nThe camera (%(name)s) is set up for this controller now (channel %(channel)s); its firmware was not changed. "
+             "Its transmit power is set low for the bench: raise it on the HDMI menu's camera page before you fly.",
+    "skipped": "\n\nThe camera was not flashed. To do it later, run this setup again and choose your camera.",
+}
 CARD = ("\n\nThis controller has the original 2.4 GHz Wi-Fi card. An OpenIPC camera needs the 5 GHz card "
         "(WLE200NX). Fit it and switch on: nothing has to be installed again.")
 
@@ -91,7 +115,7 @@ class Tell(object):
     def flush(self): pass
 
 
-def real_setup(ui, wifi=None):
+def real_setup(ui, wifi=None, cameras=True):
     """Everything on the real devices; returns the closing text."""
     util = utility()
     ui.log("Solo-NG Setup %s, Solo Web Utility %s" % (version(), util.get_installer_version()))
@@ -119,16 +143,22 @@ def real_setup(ui, wifi=None):
             util.main()
     tmp = tempfile.mkdtemp(prefix="solo-ng-")
     con = link.SshLink(ui, util.PASSWORD, wifi)
-    s = engine.Setup(con, ui, payload(), deploy)
+    s = engine.Setup(con, ui, payload(), deploy, mode=getattr(ui, "mode", None),
+                     cam=camera.Camera(ui, con) if cameras else None, camera=getattr(ui, "camera", None))
     try:
-        flies = s.run()
+        mode, flies = s.run()
     finally:
         con.close()
         shutil.rmtree(tmp, ignore_errors=True)
-    text = DONE[flies]
+    text = DONE[mode]
+    if mode in ("solo", "both") and flies == "camera":
+        text += NO_SOLO + engine.PAIR
     if ui.new_cube:
         text += CALIBRATE
-    if flies == "camera" and not s.card5:
+    if s.cam_note in CAMERA:
+        text += CAMERA[s.cam_note] % {"name": s.cam_model if s.cam_model == s.cam_chip else "%s, %s" % (s.cam_model, s.cam_chip), "saved": s.cam_saved,
+                                      "channel": (s.cam_cfg or {}).get("channel", "")}
+    if mode in ("camera", "both") and not s.card5:
         text += CARD
     return text
 

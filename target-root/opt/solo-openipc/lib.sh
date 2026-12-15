@@ -1,5 +1,11 @@
 # /opt/solo-openipc/lib.sh - shared helpers, sourced after etc/openipc.conf
 
+# Children inherit the CPU priority of whatever ran this script: the HDMI menu (low) or
+# rc_bridge.py (high). Start every script at 0, so the sticks always get their -10 and
+# the video / OSD never run level with them. Each "Save" in the menu used to cost the
+# bridge 5 steps: 97 -> 70 -> 25 stick updates/s (2026-12-14, jerky plane surfaces).
+renice 0 $$ >/dev/null 2>&1
+
 # True if the Wi-Fi card can tune $CHANNEL (e.g. 161 = 5805 MHz needs the
 # 5 GHz WLE200NX; the stock card is 2.4 GHz only). Putting a card that can't
 # tune the channel into monitor mode would just take the AP down for nothing.
@@ -17,7 +23,21 @@ CAMERA_FLAG=/var/run/solo-openipc-camera
 # CAMERA_CHANNEL is the OpenIPC camera's channel (5.8 GHz). In camera mode every
 # script uses it as CHANNEL.
 camera_channel() { [ -n "$CAMERA_CHANNEL" ] && CHANNEL=$CAMERA_CHANNEL; }
-[ -e $CAMERA_FLAG ] && camera_channel
+# The camera's radio as last set (bin/camera.py --sync writes it). Camera mode starts
+# the controller's radio there, so the link comes up even after the phone page or the
+# HDMI menu saved a new channel / width / link ID; camera.py --sync then moves both.
+CAMERA_LINK_FILE=${BASE:-/opt/solo-openipc}/etc/camera-link.conf
+camera_link() {
+    camera_channel
+    [ -r $CAMERA_LINK_FILE ] || return 0
+    LINK_CHANNEL= LINK_BW= LINK_LINK_ID=
+    . $CAMERA_LINK_FILE
+    [ -n "$LINK_CHANNEL" ] && CHANNEL=$LINK_CHANNEL
+    [ -n "$LINK_BW" ] && BANDWIDTH=$LINK_BW
+    [ -n "$LINK_LINK_ID" ] && LINK_ID=$LINK_LINK_ID
+    return 0
+}
+[ -e $CAMERA_FLAG ] && camera_link
 
 # True if the vehicle's last HEARTBEAT said armed (rc_bridge.py keeps the
 # last known state, so a link loss while armed still counts as armed).

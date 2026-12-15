@@ -23,7 +23,7 @@
  *                     VPU decodes nothing; colour key + opacity while it does
  *   --settings openipc.conf      also reads the OSD_* keys (see load_settings)
  *   --demo            moving sample values (previews, bench test)
- * plus selectable distance / speed units, and the on-screen settings
+ * plus selectable distance / speed units, battery type (OSD_BATT_TYPE), and the on-screen settings
  * menu: bin/menu.py sends "MENU" text on the extras port, drawn as a centred
  * panel over everything else (see menu_feed; docs/hdmi-menu.md).
  *   --menu-file FILE  draw this menu message (previews)
@@ -81,6 +81,8 @@ static int opt_imperial = 0;
 /* units: distance/altitude/climb in feet; speed 0 m/s, 1 km/h, 2 mph, 3 kn.
    -1 = follow opt_imperial (metric: m, m/s; imperial: ft, mph) */
 static int opt_dist_ft = -1, opt_speed_u = -1;
+static int opt_batt_type = 0;               /* OSD_BATT_TYPE: 0 auto (flight controller), 1 lipo, 2 liion */
+static int opt_batt_cells = 0;              /* OSD_BATT_CELLS: 0 = from the voltage */
 static int opt_nopanel = 0;                 /* OSD_BG=none: text only, no panels */
 static const char *opt_wfb_log = NULL;      /* Solo-NG: wfb_rx -l log for the link panel */
 static const char *opt_splash = NULL;       /* Solo-NG: raw RGB565 image shown while no video */
@@ -135,6 +137,7 @@ typedef struct {
     char stxt[51]; int stxt_sev; double t_stxt;
     /* Solo-NG: video link from the wfb_rx log */
     int rssi, have_rssi, fec, lost; double t_link;
+    char fecr[16]; double t_fecr;          /* camera video FEC k/n (bin/fec_ctl.py extras "fecr=") */
 } state_t;
 
 static state_t st;
@@ -348,6 +351,11 @@ static void extras_feed(char *s)
         if (!eq) continue;
         *eq = 0;
         const char *k = kv, *v = eq + 1;
+        if (!strcmp(k, "fecr")) {               /* not a camera key: keeps t_extra alone */
+            snprintf(st.fecr, sizeof(st.fecr), "%s", v);
+            st.t_fecr = now_s();
+            continue;
+        }
         cam = 1;
         if (!strcmp(k, "rec")) {
             int r = atoi(v);
@@ -772,26 +780,38 @@ static const char *compass8(float deg)
     return d[i & 7];
 }
 
+/* Battery percent from the pack voltage (OSD_BATT_TYPE / OSD_BATT_CELLS).
+ * Per-cell resting curves, 0..100 % in 5 % steps. LiPo: 3.30 V empty, 4.20 V full.
+ * Li-ion (18650/21700 packs): 3.00 V empty, 4.20 V full, a flatter, lower curve. */
+static const float VT_LIPO[21] = {
+    3.30f, 3.61f, 3.69f, 3.71f, 3.73f, 3.75f, 3.77f, 3.79f, 3.80f, 3.82f, 3.84f,
+    3.85f, 3.87f, 3.91f, 3.95f, 3.98f, 4.02f, 4.08f, 4.11f, 4.15f, 4.20f
+};
+static const float VT_LIION[21] = {
+    3.00f, 3.10f, 3.20f, 3.27f, 3.33f, 3.39f, 3.44f, 3.49f, 3.54f, 3.58f, 3.62f,
+    3.67f, 3.72f, 3.77f, 3.82f, 3.87f, 3.93f, 3.99f, 4.05f, 4.12f, 4.20f
+};
+static int g_cells_seen = 0;   /* auto cell count, latched while the voltage is reported */
+
 static int est_batt_pct(float volt)
 {
-    if (volt < 2.5f) return -1;
-    int cells = (int)(volt / 4.35f) + 1;
+    if (volt < 2.5f) { g_cells_seen = 0; return -1; }
+    const float *vt = opt_batt_type == 2 ? VT_LIION : VT_LIPO;
+    int cells = opt_batt_cells;
+    if (cells <= 0) {
+        /* Highest count the voltage needs (4.35 V/cell = LiHV full). The count is kept
+         * as the pack drains, so a sagging pack is not read as one cell fewer. */
+        int c = (int)ceilf(volt / 4.35f);
+        if (c > g_cells_seen) g_cells_seen = c;
+        cells = g_cells_seen;
+    }
     float vc = volt / cells;
-    static const float vtbl[] = {
-        3.30f, 3.61f, 3.69f, 3.71f, 3.73f, 3.75f, 3.77f, 3.79f, 3.80f, 3.82f, 3.84f,
-        3.85f, 3.87f, 3.91f, 3.95f, 3.98f, 4.02f, 4.08f, 4.11f, 4.15f, 4.20f
-    };
-    static const int ptbl[] = {
-        0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50,
-        55, 60, 65, 70, 75, 80, 85, 90, 95, 100
-    };
-    int n = (int)(sizeof vtbl / sizeof vtbl[0]);
-    if (vc <= vtbl[0]) return 0;
-    if (vc >= vtbl[n - 1]) return 100;
-    for (int i = 1; i < n; i++) {
-        if (vc <= vtbl[i]) {
-            float f = (vc - vtbl[i - 1]) / (vtbl[i] - vtbl[i - 1]);
-            return ptbl[i - 1] + (int)(f * (ptbl[i] - ptbl[i - 1]) + 0.5f);
+    if (vc <= vt[0]) return 0;
+    if (vc >= vt[20]) return 100;
+    for (int i = 1; i <= 20; i++) {
+        if (vc <= vt[i]) {
+            float f = (vc - vt[i - 1]) / (vt[i] - vt[i - 1]);
+            return (i - 1) * 5 + (int)(f * 5 + 0.5f);
         }
     }
     return 100;
@@ -852,9 +872,13 @@ static void draw_frame(double t)
     }
     Lfillrect(1012, 34, 1013, 62, C(255, 255, 255, 40));
     int sys_ok = st.t_sys > 0;
-    int est_pct = (sys_ok && st.batt_pct < 0) ? est_batt_pct(st.volt) : -1;
-    int bok = sys_ok && (st.batt_pct >= 0 || est_pct >= 0);
-    int pct = !bok ? 0 : (st.batt_pct >= 0 ? st.batt_pct : est_pct);
+    /* OSD_BATT_TYPE auto: the flight controller's percent, else a LiPo estimate from the
+     * voltage; lipo / liion: always from the voltage with that chemistry's curve. */
+    if (t - st.t_sys > 5) g_cells_seen = 0;   /* telemetry gone: maybe a new pack next */
+    int use_fc = opt_batt_type == 0 && st.batt_pct >= 0;
+    int est_pct = (sys_ok && !use_fc) ? est_batt_pct(st.volt) : -1;
+    int bok = sys_ok && (use_fc || est_pct >= 0);
+    int pct = !bok ? 0 : (use_fc ? st.batt_pct : est_pct);
     col_t bc = pct > 30 ? GOOD : pct > 15 ? WARN : BAD;
     float bx = 1030, by = 38;
     Lrrect_stroke(bx, by, bx + 46, by + 20, 4, 2, WHITE);
@@ -882,7 +906,9 @@ static void draw_frame(double t)
                 Lrrect(974 + k * 7, 117 - 5 - k * 4, 978 + k * 7, 117, 1, k < lit ? rc : C(255, 255, 255, 50));
             snprintf(b, sizeof b, "%d", r);
             float w2 = Ltext(1012, 108, b, &S16, WHITE, 'l', 'm');
-            Ltext(1012 + w2 + 4, 108, "dBm", &M13, DIM, 'l', 'm');
+            float w3 = Ltext(1012 + w2 + 4, 108, "dBm", &M13, DIM, 'l', 'm');
+            if (t - st.t_fecr < 5 && st.fecr[0])          /* video FEC k/n on the camera */
+                Ltext(1012 + w2 + 4 + w3 + 12, 108, st.fecr, &M13, ACC, 'l', 'm');
             snprintf(b, sizeof b, "LOST %d", st.lost);
             w2 = Ltext(1240, 108, b, &M13, st.lost ? BAD : DIM, 'r', 'm');
             snprintf(b, sizeof b, "FEC %d", st.fec);
@@ -1459,6 +1485,7 @@ static int load_settings(void)   /* returns 1 if the text size changed */
     int old_bg[3] = {opt_key_bg[0], opt_key_bg[1], opt_key_bg[2]};
     opt_dist_ft = opt_speed_u = -1;   /* empty OSD_*_UNIT = follow OSD_UNITS */
     opt_nopanel = 0;
+    opt_batt_type = opt_batt_cells = 0;
     while (fgets(line, sizeof line, f)) {
         char k[32], v[64];
         if (sscanf(line, " %31[A-Za-z0-9_] = %63s", k, v) != 2) continue;
@@ -1476,6 +1503,8 @@ static int load_settings(void)   /* returns 1 if the text size changed */
             else if (!strcmp(n, "UNITS")) opt_imperial = !strcmp(v, "imperial");
             else if (!strcmp(n, "DIST_UNIT")) opt_dist_ft = !strcmp(v, "ft") ? 1 : !strcmp(v, "m") ? 0 : -1;
             else if (!strcmp(n, "SPEED_UNIT")) opt_speed_u = !strcmp(v, "ms") ? 0 : !strcmp(v, "kmh") ? 1 : !strcmp(v, "mph") ? 2 : !strcmp(v, "kn") ? 3 : -1;
+            else if (!strcmp(n, "BATT_TYPE")) opt_batt_type = !strcmp(v, "lipo") ? 1 : !strcmp(v, "liion") ? 2 : 0;
+            else if (!strcmp(n, "BATT_CELLS")) { opt_batt_cells = atoi(v); if (opt_batt_cells < 0 || opt_batt_cells > 14) opt_batt_cells = 0; }
             else if (!strcmp(n, "MESSAGES")) set_messages = atoi(v) != 0;
             else if (!strcmp(n, "BG")) {
                 /* panel shade (key mode): what the see-through part of a panel is mixed with */

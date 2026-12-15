@@ -8,10 +8,12 @@
 #                             otherwise the AP simply stays up)
 #   settings-mode.sh toggle   used by the Preset 1 + Preset 2 hold (rc_bridge.py)
 #   settings-mode.sh apply    restart the RC bridge so saved settings take effect
+#   settings-mode.sh radio    restart the uplink / telemetry radio (MAV_MCS, MAV_FEC_K/N)
+#   settings-mode.sh relink   restart video + radio on a new channel (HDMI menu, Ground station)
 #   settings-mode.sh status
 #
 # The RC bridge and the settings server keep running in both modes.
-# "on" and "apply" (which restarts the bridge) are refused while the vehicle
+# "on", "apply", "radio" and "relink" are refused while the vehicle
 # is armed, so the stick link is never paused in flight.
 
 BASE=/opt/solo-openipc
@@ -30,10 +32,16 @@ video_on() {
 }
 
 case "$1" in
-on|apply)
+on|apply|radio|relink)
     # Never pause the stick link while the vehicle is armed.
     if vehicle_armed; then
         echo "vehicle armed: refusing $1"
+        exit 2
+    fi
+    # Nor while a camera gets its firmware over it (bin/camera_flash.py).
+    p=$(cat /var/run/solo-openipc-flash-camera.run 2>/dev/null)
+    if [ -n "$p" ] && grep -q camera_flash /proc/$p/cmdline 2>/dev/null; then
+        echo "camera update running: refusing $1"
         exit 2
     fi ;;
 esac
@@ -60,8 +68,17 @@ apply)
     else
         $BASE/start-rc.sh --no-radio
     fi ;;
+radio)
+    if [ -e /var/run/solo-openipc-video.run ] && [ ! -e $SETTINGS_FLAG ]; then
+        $BASE/start-rc.sh --radio-only
+    fi ;;
+relink)
+    # A new channel: the radio goes back to monitor mode on it (video_on), bridge kept.
+    if [ -e /var/run/solo-openipc-video.run ] && [ ! -e $SETTINGS_FLAG ]; then
+        video_on
+    fi ;;
 status)
     [ -e $SETTINGS_FLAG ] && echo settings || echo video ;;
 *)
-    echo "usage: $0 on|off|toggle|apply|status"; exit 1 ;;
+    echo "usage: $0 on|off|toggle|apply|radio|relink|status"; exit 1 ;;
 esac

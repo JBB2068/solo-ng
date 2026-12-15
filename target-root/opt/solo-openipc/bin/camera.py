@@ -13,6 +13,8 @@
 #   camera.py --key          make the key if missing, print its public line
 #   camera.py --get          print the camera's settings as KEY=VALUE
 #   camera.py --set K=V ...  change settings (same keys as --get)
+#   camera.py --sync         camera mode: move the camera to openipc.conf's channel / width /
+#                            link ID, then the controller (start-rc.sh runs it)
 #
 # Video settings (majestic) reload at once (killall -1 majestic: the picture stops for about a
 # second). Radio settings (wfb.yaml) restart the camera's wifibroadcast, which drops video and the
@@ -22,6 +24,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 
 BASE = "/opt/solo-openipc"
 DBM = BASE + "/bin/dropbearmulti"
@@ -50,8 +53,14 @@ SETTINGS = [
     ("wireless.txpower", "w", [(str(p), "%g dBm" % (p / 2.0)) for p in (10, 20, 30, 40, 50, 58)]),
     ("broadcast.mcs_index", "w", [(str(m), "MCS %d" % m) for m in range(4)]),
 ]
-ALLOWED = dict((k, (w, [v for v, _ in opts])) for k, w, opts in SETTINGS)
-READ_ONLY = ["wireless.channel", "wireless.width", "broadcast.link_id", "broadcast.fec_k",
+# The link channel: not on the camera page (changing only one end loses the link). The HDMI
+# menu's Ground station page changes it on the camera first, then on the controller.
+LINK_CHANNELS = ["36", "40", "44", "48", "149", "153", "157", "161", "165"]
+LINK = [("wireless.channel", "w", [(c, c) for c in LINK_CHANNELS]),
+        ("wireless.width", "w", [("20", "20 MHz"), ("40", "40 MHz")]),
+        ("broadcast.link_id", "w", None)]       # None: a number 0..16777215
+ALLOWED = dict((k, (w, opts and [v for v, _ in opts])) for k, w, opts in SETTINGS + LINK)
+READ_ONLY = ["broadcast.fec_k",
              "broadcast.fec_n", "broadcast.stbc", "broadcast.ldpc", "telemetry.router"]
 
 
@@ -67,7 +76,10 @@ def validate(changes, current=None):
         v = str(v).strip()
         if k not in ALLOWED:
             raise Bad("%s can't be changed here" % k)
-        if v not in ALLOWED[k][1]:
+        if ALLOWED[k][1] is None:
+            if not v.isdigit() or int(v) > 16777215:
+                raise Bad("%s: %s not allowed" % (k, v))
+        elif v not in ALLOWED[k][1]:
             raise Bad("%s: %s not allowed" % (k, v))
         out[k] = v
     merged = dict(current or {}, **out)
@@ -85,7 +97,7 @@ def get_script():
     lines = ["for k in %s; do echo \"$k=$(cli -g .$k 2>/dev/null)\"; done"
              % " ".join(k for k, w, _ in SETTINGS if w == "m"),
              "for k in %s; do echo \"$k=$(wifibroadcast cli -g .$k 2>/dev/null)\"; done"
-             % " ".join([k for k, w, _ in SETTINGS if w == "w"] + READ_ONLY),
+             % " ".join([k for k, w, _ in SETTINGS + LINK if w == "w"] + READ_ONLY),
              "echo \"temp=$(ipcinfo --temp 2>/dev/null)\"",
              "echo \"firmware=$(sed -n 's/^OPENIPC_VERSION=//p;s/^BUILD_OPTION=//p' /etc/os-release | tr '\\n' ' ')\"",
              "echo END"]
@@ -209,6 +221,271 @@ class Job(threading.Thread):
             self.result = (False, str(e))
 
 
+# -- keeping the camera's radio and the controller's together (Jon, 2026-12-14)
+#
+# LINK_FILE holds the channel / width / link ID the camera is known to be on. In camera
+# mode lib.sh starts the controller's radio on those, so the link always comes up. When
+# openipc.conf asks for something else (phone page, HDMI menu), sync() moves the camera
+# first over the tunnel, records it here and restarts the controller's radio on it.
+# Never while the vehicle is armed.
+
+LINK_FILE = BASE + "/etc/camera-link.conf"
+RC_STATUS = "/var/run/solo-openipc-rc.status"
+CONF = BASE + "/etc/openipc.conf"
+LINK_KEYS = [("CAMERA_CHANNEL", "LINK_CHANNEL", "wireless.channel"),
+             ("BANDWIDTH", "LINK_BW", "wireless.width"),
+             ("LINK_ID", "LINK_LINK_ID", "broadcast.link_id")]
+
+
+def read_kv(path):
+    d = {}
+    try:
+        for line in open(path):
+            line = line.split("#", 1)[0].strip()
+            if "=" in line:
+                k, v = line.split("=", 1)
+                d[k.strip()] = v.strip().strip('"')
+    except IOError:
+        pass
+    return d
+
+
+def link_wanted(cfg):
+    """openipc.conf -> {CAMERA_CHANNEL, BANDWIDTH, LINK_ID} as the controller wants them."""
+    return {"CAMERA_CHANNEL": cfg.get("CAMERA_CHANNEL") or cfg.get("CHANNEL", "161"),
+            "BANDWIDTH": cfg.get("BANDWIDTH", "HT20"), "LINK_ID": cfg.get("LINK_ID", "7669206")}
+
+
+def link_running():
+    """The values the camera is known to be on, or None (no record yet)."""
+    d = read_kv(LINK_FILE)
+    if not d.get("LINK_CHANNEL"):
+        return None
+    return dict((ck, d.get(fk, "")) for ck, fk, _ in LINK_KEYS)
+
+
+def write_running(vals, keep_list=False):
+    tmp = LINK_FILE + ".new"
+    f = open(tmp, "w")
+    f.write("# The OpenIPC camera's radio as last set (bin/camera.py). Camera mode starts here.\n")
+    for ck, fk, _ in LINK_KEYS:
+        f.write("%s=%s\n" % (fk, vals[ck]))
+    f.close()
+    os.rename(tmp, LINK_FILE)
+    if not keep_list:
+        update_active(vals)
+
+
+# -- more than one camera (Jon, 2026-12-15)
+#
+# CAMERAS_FILE lists the cameras this controller knows, each on its own link ID (and channel /
+# width), so two can be powered at once without seeing each other. The active one is what
+# openipc.conf and LINK_FILE hold. Until a second camera is added there is no file: one camera,
+# and the phone page and HDMI menu show no camera choice.
+
+CAMERAS_FILE = BASE + "/etc/cameras.json"
+DEFAULT_LINK_ID = 7669206       # OpenIPC's; what cameras come with
+
+
+def new_link_id(taken=()):
+    """A random link ID that isn't OpenIPC's default or one of taken."""
+    import random
+    r = random.SystemRandom()
+    while True:
+        n = r.randint(1, 16777215)
+        if n != DEFAULT_LINK_ID and str(n) not in [str(t) for t in taken]:
+            return n
+
+
+def cameras():
+    """([{name, LINK_ID, CAMERA_CHANNEL, BANDWIDTH}], active index). Without the file: the one
+    camera openipc.conf (or LINK_FILE) knows."""
+    import json
+    try:
+        d = json.load(open(CAMERAS_FILE))
+        cams = [dict((k, str(c[k])) for k in ("name", "LINK_ID", "CAMERA_CHANNEL", "BANDWIDTH"))
+                for c in d["cameras"]]
+        act = int(d.get("active", 0))
+        if cams and 0 <= act < len(cams):
+            return cams, act
+    except (IOError, OSError, ValueError, KeyError, TypeError):
+        pass
+    one = link_running() or link_wanted(read_kv(CONF))
+    one["name"] = "Camera 1"
+    return [one], 0
+
+
+def save_cameras(cams, act):
+    import json
+    tmp = CAMERAS_FILE + ".new"
+    f = open(tmp, "w")
+    json.dump({"active": act, "cameras": cams}, f, indent=1, sort_keys=True)
+    f.close()
+    os.rename(tmp, CAMERAS_FILE)
+
+
+def update_active(vals):
+    """The active camera has moved (sync, HDMI menu, the setup): note it in the list."""
+    if not os.path.exists(CAMERAS_FILE):
+        return
+    cams, act = cameras()
+    for k in ("LINK_ID", "CAMERA_CHANNEL", "BANDWIDTH"):
+        cams[act][k] = str(vals[k])
+    save_cameras(cams, act)
+
+
+def clean_name(name, n):
+    name = "".join(c for c in str(name) if c.isalnum() or c in " -_.").strip()[:20]
+    return name or "Camera %d" % n
+
+
+def choose(i):
+    """Make camera i the active one. Returns the openipc.conf values for it (the caller writes
+    them and restarts the radio). The camera is already on them, so nothing is sent to it."""
+    if armed():
+        raise Bad("vehicle armed: not switching cameras")
+    cams, act = cameras()
+    if not 0 <= i < len(cams):
+        raise Bad("no camera %d" % (i + 1))
+    if i != act:
+        if len(cams) > 1:
+            save_cameras(cams, i)
+        write_running(cams[i], keep_list=True)
+    return dict((k, cams[i][k]) for k in ("LINK_ID", "CAMERA_CHANNEL", "BANDWIDTH"))
+
+
+# Channels for a new camera, best first. Two cameras on one channel share its airtime: both
+# powered next to each other, the picture breaks up (Jon, 2026-12-15), so a new camera gets a
+# channel no other camera uses, as long as there is one.
+ADD_CHANNELS = ["161", "149", "36", "44", "165", "153", "40", "48", "157"]   # far apart first
+
+
+def free_channel(cams):
+    used = [c["CAMERA_CHANNEL"] for c in cams]
+    for ch in ADD_CHANNELS:
+        if ch not in used:
+            return ch
+    return used[-1]
+
+
+def channel_clash(ch):
+    """Name of another camera on channel ch or the one next to it (only a warning: with one
+    powered at a time it doesn't matter; Jon, 2026-12-15), else None."""
+    cams, act = cameras()
+    for i, c in enumerate(cams):
+        try:
+            if i != act and abs(int(c["CAMERA_CHANNEL"]) - int(ch)) <= 4:
+                return "%s is on %s" % (c["name"], c["CAMERA_CHANNEL"])
+        except ValueError:
+            pass
+    return None
+
+
+def add(name, link_id=None):
+    """A new camera on its own (random, unless given) link ID and a channel no other camera
+    uses, at the active one's width; it becomes the active one. Set the camera up with these (the setup program, or by hand
+    from the phone page's air unit settings). Returns its openipc.conf values."""
+    if armed():
+        raise Bad("vehicle armed: not adding a camera now")
+    cams, act = cameras()
+    if len(cams) >= 8:
+        raise Bad("8 cameras at most")
+    taken = [c["LINK_ID"] for c in cams]
+    if link_id in (None, ""):
+        link_id = new_link_id(taken)
+    link_id = str(link_id).strip()
+    if not link_id.isdigit() or int(link_id) > 16777215:
+        raise Bad("link ID: a number 0..16777215")
+    if link_id in taken:
+        raise Bad("camera %d already has link ID %s" % (taken.index(link_id) + 1, link_id))
+    new = {"BANDWIDTH": cams[act]["BANDWIDTH"], "CAMERA_CHANNEL": free_channel(cams)}
+    new.update(name=clean_name(name, len(cams) + 1), LINK_ID=str(int(link_id)))
+    cams.append(new)
+    save_cameras(cams, len(cams) - 1)
+    write_running(new, keep_list=True)
+    return dict((k, new[k]) for k in ("LINK_ID", "CAMERA_CHANNEL", "BANDWIDTH"))
+
+
+def remove(i):
+    """Forget camera i (not the active one). Back to one camera: the list file goes."""
+    cams, act = cameras()
+    if not 0 <= i < len(cams) or len(cams) < 2:
+        raise Bad("no camera %d to remove" % (i + 1))
+    if i == act:
+        raise Bad("switch to another camera first")
+    del cams[i]
+    act = act - 1 if i < act else act
+    if len(cams) == 1:
+        os.remove(CAMERAS_FILE)
+    else:
+        save_cameras(cams, act)
+
+
+def rename(i, name):
+    cams, act = cameras()
+    if not 0 <= i < len(cams):
+        raise Bad("no camera %d" % (i + 1))
+    cams[i]["name"] = clean_name(name, i + 1)
+    save_cameras(cams, act)
+
+
+def link_changes(wanted, running):
+    """{camera key: value} that move the camera from running to wanted."""
+    out = {}
+    for ck, _, camk in LINK_KEYS:
+        if running is None or wanted[ck] != running[ck]:
+            v = wanted[ck]
+            if camk == "wireless.width":
+                v = "20" if v == "HT20" else "40"
+            out[camk] = v
+    return out
+
+
+def armed():
+    try:
+        return "veh_armed=1" in open(RC_STATUS).read().split()
+    except IOError:
+        return False
+
+
+def log(msg):
+    sys.stdout.write("%s camera-link: %s\n" % (time.strftime("%H:%M:%S"), msg))
+    sys.stdout.flush()
+
+
+def sync(wait=90.0):
+    """Camera mode, after the radio and tunnel start: bring the camera to openipc.conf's
+    channel / width / link ID, then the controller. 0 = in sync (or now moved)."""
+    wanted = link_wanted(read_kv(CONF))
+    running = link_running()
+    if running is None:
+        write_running(wanted)       # first run: the radio just started on wanted
+        log("recorded %s" % wanted)
+        return 0
+    ch = link_changes(wanted, running)
+    if not ch:
+        return 0
+    log("camera on %s, wanted %s" % (running, wanted))
+    end = time.time() + wait
+    while True:
+        if armed():
+            log("vehicle armed: not moving the link now")
+            time.sleep(5)
+            end = time.time() + wait
+            continue
+        ok, res = set_(ch)
+        if ok:
+            break
+        if time.time() > end:
+            log("camera not moved: %s (still on %s)" % (res, running))
+            return 1
+        time.sleep(5)
+    write_running(wanted)
+    log("camera moved: %s; restarting the controller's radio" % res)
+    subprocess.call(["sh", BASE + "/settings-mode.sh", "relink"])
+    return 0
+
+
 def make_key():
     if not os.path.exists(KEY):
         d = os.path.dirname(KEY)
@@ -242,7 +519,9 @@ def main(argv):
         ok, msg = set_(ch, cur if ok else None)
         print(msg)
         return 0 if ok else 1
-    sys.stderr.write("usage: camera.py --key | --get | --set key=value ...\n")
+    if argv[1:2] == ["--sync"]:
+        return sync()
+    sys.stderr.write("usage: camera.py --key | --get | --set key=value ... | --sync\n")
     return 2
 
 

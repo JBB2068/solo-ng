@@ -1,6 +1,6 @@
 # setup_app.py   the window of "Solo-NG Setup" for Windows (built by scripts/host/make-setup-exe.py)
 # and Mac (scripts/host/make-setup-mac.py).
-# One button; the work is done by engine.py in the background, questions show up in the window.
+# Tick boxes for what to install and one button; the work is done by engine.py in the background, questions show up in the window.
 #   --selftest FILE          check that everything is inside, write the result to FILE, quit
 #   --selftest FILE C S      and run the whole setup against fake-devices.py on ports C and S of this computer
 #   --selftest FILE C S old  the same with devices that need the Open Solo update (fake-devices.py --old)
@@ -14,6 +14,7 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
+import camera
 import core
 import engine
 
@@ -25,6 +26,19 @@ FONT, BOLD, SYMBOL, FIXED = (("Helvetica Neue", "Helvetica Neue Medium", "Helvet
                              ("Segoe UI", "Segoe UI Semibold", "Segoe UI Symbol", "Consolas"))
 
 
+# The tick boxes of the first page: engine.picked() turns them into what the setup does.
+PICKS = [
+    ("solo", "Controller: fly the 3DR Solo",
+     "A normal Solo controller with the Solo-NG extras. Also checks the Solo, if it is on."),
+    ("openipc", "Controller: OpenIPC camera ground station",
+     "Needs the 5 GHz card (WLE200NX). With the Solo ticked too, the controller asks at power-on which one to use."),
+    ("camera", "Camera: OpenIPC firmware",
+     "For %s. Needs Ethernet from the camera to your router. Replaces everything on the camera; a copy is saved "
+     "on this computer first. Ticked alone, the controller's software stays as it is."
+     % "; ".join("%s (%s)" % c for c in engine.CHIPS)),
+]
+
+
 def pt(n):
     return int(round(n * 4 / 3.0)) if MAC else n
 
@@ -34,6 +48,7 @@ class Ui(object):
     def __init__(self):
         self.q = queue.Queue()
         self.lines = []
+        self.file = None            # the log on disk, see keep_log
         self.closed = False
         self.new_cube = False
 
@@ -45,7 +60,23 @@ class Ui(object):
 
     def log(self, text):
         self.lines.append(text)
+        self.write(text)
         self.q.put(("log", text))
+
+    def keep_log(self):
+        """Also keep the details in a file, so they can still be read after the window is closed."""
+        with contextlib.suppress(OSError):
+            folder = os.path.join(os.path.dirname(camera.cache_dir()), "logs")
+            os.makedirs(folder, exist_ok=True)
+            self.file = open(os.path.join(folder, time.strftime("setup-%Y%m%d-%H%M%S.log")), "a", encoding="utf-8",
+                             errors="replace")
+            self.write("Solo-NG Setup %s" % core.version())
+
+    def write(self, text):
+        if self.file:
+            with contextlib.suppress(OSError, ValueError):
+                self.file.write("%s  %s\n" % (time.strftime("%H:%M:%S"), text))
+                self.file.flush()
 
     def _wait(self, kind, *a):
         if self.closed:
@@ -62,13 +93,88 @@ class Ui(object):
     def ask_password(self, title, text):
         return self._wait("password", title, text)
 
+    def terminal(self, title, text, term):
+        """The camera's SSH window (camera.Terminal) until it is set up. See Shell."""
+        gone = threading.Event()
+        self.q.put(("terminal", title, text, term, gone))
+        how = term.wait(lambda: gone.is_set() or self.closed)
+        self.q.put(("terminal-end", None))
+        return how
+
+
+class Shell(object):
+    """The window for it: what the owner types goes to the camera, key by key."""
+    def __init__(self, win, title, text, term, gone):
+        self.term, self.gone, self.shown = term, gone, None
+        self.top = top = tk.Toplevel(win.root)
+        top.title("%s  -  SSH root@%s" % (title, term.ip))
+        top.configure(bg=BG)
+        top.protocol("WM_DELETE_WINDOW", self.stop)
+        tk.Label(top, text=title, font=(BOLD, pt(13)), bg=BG, fg=INK).pack(anchor="w", padx=win.k(16), pady=(win.k(12), 0))
+        tk.Label(top, text=text, font=(FONT, pt(11)), bg=BG, fg=INK, justify="left",
+                 wraplength=win.k(700)).pack(anchor="w", padx=win.k(16), pady=win.k(8))
+        row = tk.Frame(top, bg=BG)
+        row.pack(side="bottom", fill="x", padx=win.k(16), pady=win.k(10))
+        ttk.Button(row, text="Stop", command=self.stop).pack(side="right")
+        tk.Label(row, text="Click in the black window to type. Enter sends the line.", font=(FONT, pt(10)), bg=BG,
+                 fg=GREY).pack(side="left")
+        box = tk.Frame(top, bg=BG)
+        box.pack(fill="both", expand=True, padx=win.k(16))
+        bar = ttk.Scrollbar(box)
+        bar.pack(side="right", fill="y")
+        self.box = tk.Text(box, width=84, height=20, font=(FIXED, pt(11)), bg="#101410", fg="#e8ece4",
+                           insertbackground="#8fd14f", insertwidth=3, wrap="char", yscrollcommand=bar.set)
+        self.box.pack(side="left", fill="both", expand=True)
+        bar.configure(command=self.box.yview)
+        self.box.bind("<Key>", self.key)
+        self.box.bind("<<Paste>>", self.paste)
+        top.transient(win.root)
+        top.lift()
+        self.box.focus_force()
+        self.draw()
+
+    def key(self, e):
+        if e.keysym in ("Prior", "Next", "Up", "Down"):
+            return None                     # scrolls
+        if e.char == "\x03" and self.box.tag_ranges("sel"):
+            return None                     # copies
+        if e.char == "\x16":
+            return self.paste()
+        if e.keysym in ("Return", "KP_Enter"):
+            self.term.send("\r")
+        elif e.keysym == "BackSpace":
+            self.term.send("\x7f")
+        elif e.char:
+            self.term.send(e.char)
+        return "break"
+
+    def paste(self, _=None):
+        with contextlib.suppress(tk.TclError):
+            self.term.send(self.top.clipboard_get().strip("\r\n").replace("\r\n", "\r").replace("\n", "\r"))
+        return "break"
+
+    def draw(self):
+        text = self.term.text
+        if text != self.shown:
+            self.shown = text
+            self.box.delete("1.0", "end")
+            self.box.insert("1.0", text)
+            self.box.mark_set("insert", "end-1c")
+            self.box.see("end")
+
+    def stop(self):
+        self.gone.set()
+
+    def close(self):
+        self.top.destroy()
+
 
 class Window(object):
     def __init__(self, root, start):
         self.root, self.start = root, start
         self.ui = Ui()
         self.running = self.no_close = False
-        self.box = self.result = None
+        self.box = self.result = self.shell = None
         root.title("Solo-NG Setup " + core.version())
         root.configure(bg=BG)
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -92,9 +198,21 @@ class Window(object):
             m.grid(row=i, column=0, sticky="w")
             t.grid(row=i, column=1, sticky="w")
             self.marks.append((m, t))
-        self.text = tk.Label(main, text=core.INTRO % engine.WORDS, font=(FONT, pt(11)), bg=BG, fg=INK, justify="left",
+        self.text = tk.Label(main, text=core.PICK, font=(FONT, pt(11)), bg=BG, fg=INK, justify="left",
                              wraplength=wrap, anchor="w")
         self.text.pack(fill="x", pady=(self.k(14), self.k(8)))
+        self.first = tk.Frame(main, bg=BG)             # the tick boxes, gone while it is working
+        self.picks = {}
+        for name, label, about in PICKS:
+            v = self.picks[name] = tk.BooleanVar(root, False)
+            tk.Checkbutton(self.first, text=label, variable=v, command=self.picked, font=(BOLD, pt(11)), bg=BG, fg=INK,
+                           activebackground=BG, selectcolor=BG, anchor="w", highlightthickness=0
+                           ).pack(fill="x")
+            tk.Label(self.first, text=about, font=(FONT, pt(9)), bg=BG, fg=GREY, justify="left", anchor="w",
+                     wraplength=wrap - self.k(26)).pack(fill="x", padx=(self.k(26), 0), pady=(0, self.k(8)))
+        tk.Label(self.first, text=core.PREPARE % engine.WORDS, font=(FONT, pt(10)), bg=BG, fg=INK, justify="left",
+                 anchor="w", wraplength=wrap).pack(fill="x", pady=(self.k(6), 0))
+        self.first.pack(fill="x")
         self.note = tk.Label(main, font=(BOLD, pt(11)), bg=NOTE, fg=INK, justify="left",
                              wraplength=wrap - self.k(24), anchor="w", padx=self.k(12), pady=self.k(10))
         self.panel = tk.Frame(main, bg=BG)
@@ -110,12 +228,23 @@ class Window(object):
                               state="disabled", wrap="none", width=10)
         root.minsize(self.k(620), self.k(440))
         root.resizable(True, True)
-        self.go.focus_set()
+        self.picked()
         root.bind("<Return>", lambda e: self.go.invoke() if not self.running and self.go.winfo_ismapped() else None)
         self.poll()
 
     # ---------------------------------------------------------------- buttons
+    def picked(self):
+        """Install only works with something ticked."""
+        self.ui.mode, self.ui.camera = engine.picked(*[self.picks[p[0]].get() for p in PICKS])
+        self.go.state(["!disabled" if self.ui.mode else "disabled"])
+
     def run(self):
+        self.picked()
+        if not self.ui.mode:
+            return
+        self.skipped = engine.unused(self.ui.mode, self.ui.camera)
+        self.set_step(-1)
+        self.first.pack_forget()
         self.running = True
         self.go.pack_forget()
         self.steps.pack(anchor="w", pady=(self.k(12), 0), before=self.text)
@@ -136,7 +265,7 @@ class Window(object):
 
     def close(self):
         if self.no_close:
-            self.note.configure(text="Open Solo 4 is being installed. Please wait, and leave everything switched on.")
+            self.note.configure(text="New firmware is being written. Please wait, and leave everything switched on.")
             self.note.pack(fill="x", after=self.text, pady=self.k(6))
             return
         self.ui.closed = True
@@ -183,6 +312,10 @@ class Window(object):
 
     def set_step(self, n):
         for i, (m, t) in enumerate(self.marks):
+            if i in self.skipped:
+                m.configure(text="–", fg=GREY)
+                t.configure(fg=GREY, font=(FONT, pt(11)))
+                continue
             sym, col = ("✓", GREEN) if i < n else ("●", INK) if i == n else ("○", GREY)
             m.configure(text=sym, fg=col)
             t.configure(fg=INK if i <= n else GREY, font=(BOLD if i == n else FONT, pt(11)))
@@ -254,16 +387,28 @@ class Window(object):
                 e.bind("<Return>", lambda _: self.answer(e.get()))
                 ttk.Button(row, text="OK", command=lambda: self.answer(e.get())).pack(side="left", padx=(0, self.k(8)))
                 ttk.Button(row, text="Stop", command=lambda: self.answer(None)).pack(side="left")
+            elif kind == "terminal":
+                self.attention()
+                self.bar.pack_forget()
+                self.shell = Shell(self, *a)
+            elif kind == "terminal-end":
+                if self.shell:
+                    self.shell.close()
+                self.shell = None
+                self.bar.pack(fill="x", before=self.what)
             elif kind == "done":
+                self.ui.write("LAST PAGE, done: " + a[0])
                 self.ended()
                 self.result = m
                 self.set_text(a[0])
                 self.go.configure(text="Close", command=self.close)
                 self.go.pack(side="right")
             elif kind == "failed":
+                self.ui.write("LAST PAGE, failed: " + a[0])
                 self.ended()
                 self.result = m
                 self.set_text(a[0], RED)
+                self.first.pack(fill="x", after=self.text)       # the choice can be changed before another try
                 self.go.configure(text="Try again", command=self.run)
                 self.go.pack(side="right")
         if new:
@@ -271,6 +416,8 @@ class Window(object):
             self.logbox.insert("end", "\n".join(new) + "\n")
             self.logbox.see("end")
             self.logbox.configure(state="disabled")
+        if self.shell:
+            self.shell.draw()
         self.root.after(100, self.poll)
 
 
@@ -306,8 +453,11 @@ def selftest(out, *ports):
         root = tk.Tk()
         w = Window(root, lambda ui: pretend(ui, ports))
         old = ports[2:] == ("old",)
-        if old:                  # the only question there is
-            w.ui.ask = lambda title, text, buttons: "yes" if title == "Update to Open Solo 4?" else None
+        answers = {}
+        w.picks["solo"].set(True)
+        if old:
+            answers["Update to Open Solo 4?"] = "yes"
+        w.ui.ask = lambda title, text, buttons: answers.get(title)
         root.update()
         if ports:
             w.run()
@@ -335,7 +485,7 @@ def main():
         import ctypes
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     root = tk.Tk()
-    Window(root, core.real_setup)
+    Window(root, core.real_setup).ui.keep_log()
     root.mainloop()
 
 

@@ -180,6 +180,12 @@ def main():
     zoomfind = mw.StockZoom.__new__(mw.StockZoom)    # just for find_port()
     uplink, next_find = None, [0.0]
     conv = mw.rb.MavStream(mw.rb.build_v1_table())
+    try:
+        import last_pos        # last known GPS position for finding a lost drone
+        poslog = last_pos.PositionLog(tsys, log=log)
+    except Exception, e:
+        log("last position off: %s" % e)
+        poslog = None
 
     armed, heard_t = None, 0.0
     is_open, opened_t, input_t, alive_t = False, 0.0, 0.0, time.time()
@@ -253,6 +259,12 @@ def main():
                     except socket.error:
                         pass
                 for sysid, compid, msgid, pl in mav_frames(d):
+                    if poslog is not None and msgid in (0, 24, 33) and compid == 1:
+                        try:
+                            poslog.feed(sysid, msgid, pl, now)
+                        except Exception, e:
+                            log("last position off: %s" % e)
+                            poslog = None
                     if msgid == 0 and sysid == tsys and compid == 1 and len(pl) >= 7:
                         a = bool(ord(pl[6]) & 128)
                         if a != armed:

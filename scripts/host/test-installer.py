@@ -2,9 +2,11 @@
 # test-installer.py   (PC, run from the repo root; contacts no real device)
 # Part 1: installer/engine.py against a pretend controller and Solo, with a pretend clock.
 # Part 2: installer/link.py against a small SSH server on this PC (login, commands, copying).
+import base64
 import hashlib
 import os
 import re
+import types
 import socket
 import sys
 import tempfile
@@ -13,11 +15,13 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, "installer")
+import camera
 import engine
 import link
 from engine import LinkError, Setup, Stop
 
 BUILD = {"controller": "3dr-controller-x", "solo": "3dr-solo-x"}
+MODEQ = "What do you want to use this controller for?"
 
 
 class World(object):
@@ -28,10 +32,16 @@ class World(object):
         self.pix, self.board, self.armed, self.stm = "4.7.3", "black", "0", "4.0.0"
         self.card5, self.pending, self.pair_at, self.joined = False, 0, None, True
         self.flash_rc, self.arrives, self.bad_md5, self.drop = 0, None, 0, None
+        self.no_ng = self.old_ng = False
+        self.last_boot, self.slow = "solo", 70
         self.no_return, self.flash_log, self.flash_at = False, [], None
         self.__dict__.update(k)
         self.down, self.back, self.mark, self.files, self.ran = {}, {}, set(), {}, []
         self.asked, self.notices, self.answers = [], [], dict(answers)
+        self.answers.setdefault(MODEQ, "solo")
+        self.answers.setdefault(FLASHQ, "flash")
+        self.texts = {}
+        self.mode_asked = None        # how many things had happened on the devices when it was asked
         self.steps, self.busy_on, self.new_cube = [], False, False
 
     # clock
@@ -50,8 +60,23 @@ class World(object):
                 self.down["solo"] = self.t + 60
     def busy(self, on): self.busy_on = on
     def ask(self, title, text, buttons):
+        if title == MODEQ:
+            self.mode_asked = len(self.ran) + self.t
+            return self.answers.get(title)
         self.asked.append(title)
-        return self.answers.get(title)
+        self.texts[title] = text
+        a = self.answers.get(title)
+        return a.pop(0) if isinstance(a, list) else a
+
+    def ask_password(self, title, text):
+        self.asked.append(title)
+        a = self.answers.get(title)
+        return a.pop(0) if isinstance(a, list) else a
+
+    def terminal(self, title, text, term):
+        a = self.ask(title, text, ())
+        self.cam.owner = a == "claimed"
+        return a
 
     # connection
     def up(self, dev):
@@ -151,27 +176,127 @@ class World(object):
             self.ran.append("package %s %s" % (dev, cmd.split("install.sh ")[1]))
         elif "reboot" in cmd:
             self.ran.append("restart " + dev)
-            self.down[dev] = self.t + 70
+            self.down[dev] = self.t + self.slow
         elif "boot.done" in cmd:
             return 0, ""
+        elif "/bin/camera.py ]" in cmd:
+            return 1 if self.no_ng else 0, ""
+        elif "cat /opt/solo-openipc/etc/last-boot" in cmd:
+            self.ran.append("last-boot solo")
+            return 0, self.last_boot + "\n"
+        elif "echo camera > /opt/solo-openipc/etc/last-boot" in cmd:
+            self.ran.append("last-boot camera")
+        elif "camera.make_key()" in cmd:
+            if self.old_ng:
+                return 1, "AttributeError: make_key"
+            assert tell, "the radio key must not go to the log"
+            self.ran.append("camera settings from the controller")
+            return 0, ("KEY=ssh-ed25519 AAAAC3Nza solo-ng-controller\nDRONE=%s\nBANDWIDTH=HT20\nCAMERA_CHANNEL=149\n"
+                       "LINK_ID=7669206\n" % base64.b64encode(DRONE).decode())
         return 0, ""
 
 
-def check(name, want, expect=(), absent=(), files=None, **k):
+DRONE = bytes(range(64))
+CLAIMQ = "Finish the camera's first start"
+CAMQ, CONNECT, FLASHQ = engine.CAMQ, "Connect the camera", "Flash this camera?"
+
+
+class Cam(object):
+    """A pretend OpenIPC camera on the owner's network (installer/camera.py)."""
+    def __init__(self, w, fw=True, later=False, there=True, takes=True, back=True, chip="ssc30kq", other=False, sensor="imx335", claim=None, build="apfpv-greg"):
+        # claim: "after" flashing or "now", the camera waits for its owner to choose a password
+        self.sensor, self.claim, self.build, self.unclaimed, self.owner = sensor, claim, build, [], False
+        w.cam = self
+        self.w, self.fw, self.later, self.there, self.takes, self.back = w, fw, later, there, takes, back
+        self.chip, self.flashed, self.files, self.home_now = chip, False, {}, False
+        self.others = [("192.168.1.70", "hi3516ev300")] if other else []
+
+    def fetch_all(self):
+        self.w.ran.append("download all")
+        return {c: self.fetch(c) for c, _ in engine.CHIPS} if self.fw else {}
+
+    def fetch(self, chip):
+        if not self.fw and not (self.later and self.home_now):
+            return None
+        self.w.ran.append("firmware " + chip)
+        return {"uImage." + chip: b"k" * 10, "rootfs.squashfs." + chip: b"r" * 10}
+
+    def home(self):
+        self.home_now = True
+        self.w.ran.append("home network")
+    def find(self, fresh=False):
+        self.unclaimed = []
+        if not self.owner and (self.claim == "now" or self.claim == "after" and self.flashed):
+            self.unclaimed = ["192.168.1.60" if self.flashed else "192.168.1.50"]
+            return []
+        if fresh or self.flashed:
+            return [("192.168.1.60", self.chip)] if self.flashed and self.back else []
+        return [("192.168.1.50", self.chip)] if self.there else []
+    def use(self, ip, fresh=False): self.w.ran.append("camera " + ip)
+    def open_terminal(self, ip):
+        self.w.ran.append("terminal " + ip)
+        return types.SimpleNamespace(ip=ip, close=lambda all=True: self.w.ran.append("terminal closed, login " + ("too" if all else "kept")))
+    def adopt(self, term):
+        self.adopted = term.ip
+        return self.chip
+    def alive(self): return not self.flashed
+    def close(self): pass
+    def save(self, sub, name, data):
+        self.w.ran.append("saved " + name)
+        return "/backups/" + sub
+    def put(self, data, dst): self.files[dst] = data
+
+    def read(self, cmd):
+        m = re.match(r"cat /dev/(mtd\d)", cmd)
+        return m.group(1).encode() if m else b"sysupgrade: wrong image"
+
+    def run(self, cmd, timeout=120):
+        if "SENSOR=" in cmd:
+            return 0, "SENSOR=%s\nVERSION=2.6.03.07\nBUILD=%s\n" % (self.sensor, self.build)
+        m = re.match(r"md5sum < /dev/(mtd\d)", cmd)
+        if m:
+            return 0, hashlib.md5(m.group(1).encode()).hexdigest() + "  -\n"
+        if "/proc/mtd" in cmd:
+            return 0, "dev:    size   erasesize  name\nmtd0: 00050000 boot\nmtd1: 00200000 kernel\nTMPFREE=40000\n"
+        if "sysupgrade" in cmd:
+            assert self.files["/tmp/fw/uImage." + self.chip] == b"k" * 10, "kernel not copied"
+            assert "--kernel=/tmp/fw/uImage.%s " % self.chip in cmd, "the camera's chip"
+            self.w.ran.append("sysupgrade " + ("ok" if self.takes else "refused"))
+            self.flashed = self.takes
+        elif "CAMERA SET UP" in cmd:
+            assert self.files.get("/etc/drone.key") == DRONE, "the controller's drone.key"
+            self.w.ran.append("camera set up ch%s" % re.search(r"wireless.channel (\d+)", cmd).group(1))
+            return 0, "CAMERA SET UP\n"
+        elif "reboot" in cmd:
+            self.w.ran.append("camera restart")
+        return 0, ""
+
+
+def check(name, want, expect=(), absent=(), files=None, cam=None, order=(), pick=None, **k):
+    """pick: the tick boxes (solo, openipc, camera) of the window, instead of the questions."""
     w = World(**k)
-    s = Setup(w, w, files, w.deploy, sleep=w.sleep, clock=w.clock)
+    c = Cam(w, **cam) if cam is not None else None
+    mode, camera = engine.picked(*pick) if pick else (None, None)
+    s = Setup(w, w, files, w.deploy, sleep=w.sleep, clock=w.clock, cam=c, mode=mode, camera=camera)
     try:
-        got = s.run()
+        got = " ".join(s.run())
     except Stop as e:
         got = "STOP " + str(e)
-    log = " | ".join(w.ran + w.asked + w.notices)
+    log = " | ".join(w.ran + w.asked + w.notices + [w.texts.get(FLASHQ, '')])
+    if c and s.cam_note:
+        got += " camera " + s.cam_note
     bad = []
     if not got.startswith(want):
         bad.append("result: " + got)
     bad += ["missing: " + x for x in expect if x not in log]
     bad += ["should not be there: " + x for x in absent if x in log]
+    pos = [log.find(x) for x in order]
+    if -1 in pos or pos != sorted(pos):
+        bad.append("not in this order: %s" % " < ".join(order))
     if w.busy_on:
         bad.append("window still locked")
+    if w.mode_asked != (None if pick else 0):
+        bad.append("the setup mode was asked although it was ticked" if pick else "the setup mode was not asked first")
     print("%-62s %s" % (name, "ok" if not bad else "FAILED"))
     for b in bad:
         print("    " + b)
@@ -188,11 +313,11 @@ def part1():
         files[n] = os.path.join(d, n)
         Path(files[n]).write_text(n)
     yes, black = ("Update to Open Solo 4?", "yes"), ("Which Cube is in the Solo?", "black")
-    green, cam = ("Which Cube is in the Solo?", "green"), ("What will this controller fly?", "camera")
-    asolo = ("What will this controller fly?", "solo")
+    green, cam = ("Which Cube is in the Solo?", "green"), (MODEQ, "camera")
+    asolo, both = (MODEQ, "solo"), (MODEQ, "both")
     up = ("deploy", "full install", "update")
     r = [
-        check("both up to date: no questions", "solo", ["package controller --vehicle solo", "tidy solo", "restart solo | restart controller"], up + ("?",), files),
+        check("both up to date: no questions", "solo solo", ["package controller --vehicle solo --set-vehicle", "tidy solo", "restart solo | restart controller"], up + ("?",), files),
         check("both old, 3DR software: black Cube without asking", "solo", ["deploy | solo's key on the controller | full install solo", "Pair button",
               "package controller", "tidy solo"], ["Which Cube"], files, ctrl="2.4.2", solo="2.4.2", pix="1.5.3", board="?", answers=[yes]),
         check("old Solo, ArduCopter that gives its board: green", "solo", ["full install green"], ["Which Cube"], files, solo="3.0.0", board="green", answers=[yes]),
@@ -206,8 +331,8 @@ def part1():
         check("camera, stock card: restarts and comes back", "camera", ["restart controller"], ["restart solo"], files, solo=None, answers=[cam]),
         check("old controller, new Solo: only the controller, pair again", "solo", ["update controller", "Pair button", "tidy solo"], ["full install"], files,
               ctrl="2.4.2", pair_at="asked", answers=[yes]),
-        check("Solo switched on later", "solo", ["tidy solo"], (), files, solo=None, arrives=200, answers=[asolo]),
-        check("Solo never comes", "STOP The Solo did not connect", (), ("package",), files, solo=None, answers=[asolo]),
+        check("Solo switched on later", "solo", ["update controller", "tidy solo"], (), files, solo=None, arrives=200, ctrl="2.4.2", pair_at="asked", answers=[asolo, yes]),
+        check("Solo never comes", "STOP The Solo did not connect", (), ("package",), files, solo=None, ctrl="2.4.2", answers=[asolo]),
         check("no controller", "STOP No controller", (), ("package",), files, joined=False),
         check("images not copied completely: old system stays", "STOP Copying Open Solo 4", ["deploy"], ["full install", "package"], files, solo="2.4.2", drop="deploy", answers=[yes]),
         check("Full Install refuses", "STOP The update did not start: no battery", (), ["package"], files, solo="2.4.2", flash_rc=1, answers=[yes]),
@@ -219,7 +344,124 @@ def part1():
         check("Cube gave up: says so", "STOP The flight controller (Cube)", (), ["package"], files, pending="gave_up"),
         check("damaged copy: copied again", "solo", ["tidy solo"], (), files, bad_md5=2),
         check("copy always damaged: stops", "STOP Copying", (), ["package"], files, bad_md5=99),
+        # the setup mode, asked before anything else
+        check("mode question stopped: nothing changed", "STOP Nothing", (), ("package", "restart", "update"), files, answers=[(MODEQ, None)]),
+        check("mode asked before looking for the controller", "STOP Nothing", (), ("package",), files, joined=False, answers=[(MODEQ, None)]),
+        check("both, Solo there: asks at power-on", "both solo", ["package controller --vehicle ask --set-vehicle", "tidy solo", "restart solo"], ("No Solo",), files, answers=[both]),
+        check("both, no Solo, go on without it", "both camera", ["No Solo is connected", "package controller --vehicle ask"], ("tidy solo", "restart solo"), files,
+              solo=None, ctrl="2.4.2", answers=[both, yes, ("No Solo is connected", "camera")]),
+        check("both, no Solo, waits for it", "both solo", ["No Solo is connected", "tidy solo"], (), files,
+              solo=None, arrives=200, ctrl="2.4.2", pair_at="asked", answers=[both, yes, ("No Solo is connected", "solo")]),
+        check("OpenIPC only: an old Solo is left alone", "camera camera", ["package controller --vehicle camera --set-vehicle"],
+              ("full install", "deploy", "tidy solo", "restart solo", "Which Cube", "Update"), files, solo="2.4.2", card5=True, answers=[cam]),
+        check("Solo only, no Solo: waits, no camera choice", "STOP The Solo did not connect", (), ("package", "No Solo is connected"), files, solo=None, ctrl="2.4.2"),
+        # the controller has Open Solo 4: the Solo does not have to be there
+        check("Solo only, new controller, no Solo: goes on", "solo camera", ["package controller --vehicle solo", "restart controller"],
+              ("tidy solo", "restart solo", "No Solo is connected", "Pair button"), files, solo=None),
+        check("both, new controller, no Solo: goes on", "both camera", ["package controller --vehicle ask", "restart controller"],
+              ("tidy solo", "restart solo", "No Solo is connected", "Pair button"), files, solo=None, answers=[both]),
+        check("new controller, old Solo there: still updated", "solo solo", ["full install solo"], (), files, solo="3.0.0",
+              pix="3.5.7", board="black", answers=[yes]),
+        # the OpenIPC camera
+        check("camera: downloaded first, flashed last", "camera camera camera done",
+              ["saved mtd0.bin", "saved mtd1.bin", "camera 192.168.1.60", "camera restart"], ("No Solo",), files, cam={}, card5=True,
+              answers=[cam, (CAMQ, "yes"), (CONNECT, "go")],
+              order=("download all", "package controller", "camera settings from the controller", "restart controller",
+                     "home network", "sysupgrade ok", "camera set up ch149")),
+        check("camera with the other chip", "camera camera camera done", ["sysupgrade ok"], (), files, cam=dict(chip="ssc338q"),
+              answers=[cam, (CAMQ, "yes"), (CONNECT, "go")]),
+        check("Solo only: no camera question", "solo solo", (), (CAMQ, "download"), files, cam={}),
+        check("both, camera skipped", "both solo camera skipped", ["tidy solo"], ("download", "home network", "sysupgrade"), files, cam={},
+              answers=[both, (CAMQ, "skip")]),
+        check("camera question unanswered: nothing changed", "STOP Nothing", (), ("package", "download"), files, cam={}, answers=[cam]),
+        check("no firmware: goes on without the camera", "camera camera camera skipped", ["download all", "package controller"],
+              ("camera settings", "sysupgrade"), files, cam=dict(fw=False),
+              answers=[cam, (CAMQ, "yes"), ("The camera firmware could not be downloaded", "skip")]),
+        check("no firmware at first, downloaded at the end", "camera camera camera done", ["firmware ssc30kq", "sysupgrade ok"],
+              (), files, cam=dict(fw=False, later=True),
+              answers=[cam, (CAMQ, "yes"), ("The camera firmware could not be downloaded", "later"), (CONNECT, "go")],
+              order=("package controller", "home network", "firmware ssc30kq")),
+        check("no firmware at all: stops before the camera is touched", "STOP The firmware for the camera's chip (ssc30kq)",
+              ["package controller"], ("saved", "sysupgrade"), files, cam=dict(fw=False),
+              answers=[cam, (CAMQ, "yes"), ("The camera firmware could not be downloaded", "later"), (CONNECT, "go")]),
+        check("no firmware, not answered: nothing changed", "STOP Nothing", ["download all"], ("package",), files, cam=dict(fw=False),
+              answers=[cam, (CAMQ, "yes")]),
+        check("camera not found: asks again, then skipped", "camera camera camera skipped", ["Connect the camera | Connect the camera"],
+              ("sysupgrade",), files, cam=dict(there=False), answers=[cam, (CAMQ, "yes"), (CONNECT, ["go", "skip"])]),
+        check("camera refuses the firmware: says so", "STOP The camera did not take the new firmware, it still runs its old one: "
+              "sysupgrade: wrong image", ["sysupgrade refused"], ("camera set up",), files, cam=dict(takes=False),
+              answers=[cam, (CAMQ, "yes"), (CONNECT, "go")]),
+        check("camera doesn't come back: says where its flash is", "STOP The camera has not come back", ["sysupgrade ok"],
+              ("camera set up",), files, cam=dict(back=False), answers=[cam, (CAMQ, "yes"), (CONNECT, "go")]),
+        check("no cameras (tests): no camera question", "camera camera", (), (CAMQ,), files, answers=[cam]),
+        check("both, OpenIPC used last: its Wi-Fi stays on for the check", "both solo", (), (), files, last_boot="camera",
+              answers=[both], order=("last-boot solo", "restart controller", "last-boot camera")),
+        check("both, Solo used last: stays so", "both solo", ["last-boot solo"], ("last-boot camera",), files, answers=[both]),
+        check("Solo only: last-boot untouched", "solo solo", (), ("last-boot",), files, last_boot="camera"),
+        check("controller away for 3 minutes: says how to reconnect", "solo solo", ["hold Preset 1 + Preset 2", "SoloLink_PRETEND"],
+              (), files, slow=200),
+        check("controller back soon: no such notice", "solo solo", (), ("Preset 1",), files),
+        # which camera it is, before anything is written
+        check("Sphere Link: named, with its firmware", "flash camera camera done", ["Eachine Sphere Link (most likely)", "imx335",
+              "openipc.ssc30kq-nor-wfbng"], ("RunCam",), files, cam={}, answers=[(CONNECT, "go")], pick=(0, 0, 1)),
+        check("RunCam WiFiLink 2: named, with its firmware", "flash camera camera done", ["RunCam WiFiLink 2 (most likely)",
+              "openipc.ssc338q-nor-wfbng"], ("Sphere",), files, cam=dict(chip="ssc338q", sensor="imx415"),
+              answers=[(CONNECT, "go")], pick=(0, 0, 1)),
+        check("another sensor: only the chip's cameras", "flash camera camera done", ["not known; this chip is in: RunCam"],
+              ("most likely",), files, cam=dict(chip="ssc338q", sensor=""), answers=[(CONNECT, "go")], pick=(0, 0, 1)),
+        check("wrong camera: not flashed, nothing saved or written", "flash camera camera skipped", ["Flash this camera?"],
+              ("saved mtd", "sysupgrade", "camera restart"), files, cam={}, answers=[(CONNECT, "go"), (FLASHQ, "skip")], pick=(0, 0, 1)),
+        # new firmware waits until its owner has accepted the license and chosen a password
+        check("owner claims the camera after flashing", "flash camera camera done", ["terminal 192.168.1.60", "login kept"], (), files,
+              cam=dict(claim="after"), pick=(0, 0, 1), answers=[(CONNECT, "go"), (CLAIMQ, "claimed")],
+              order=("sysupgrade ok", "terminal 192.168.1.60", "camera set up ch149", "camera restart")),
+        check("first start: opened again when the camera ends it", "flash camera camera done", ["login too", "camera set up"], (), files,
+              cam=dict(claim="after"), pick=(0, 0, 1), answers=[(CONNECT, "go"), (CLAIMQ, ["ended", "ended", "claimed"])]),
+        check("owner stops there: says how to go on", "STOP The camera has its new firmware, but is not set up", ["sysupgrade ok"],
+              ("camera set up",), files, cam=dict(claim="after"), pick=(0, 0, 1), answers=[(CONNECT, "go"), (CLAIMQ, None)]),
+        check("flashed earlier: claimed, only set up", "flash camera camera setup", ["camera set up ch149", "camera restart",
+              "already runs OpenIPC WFB-NG"], ("sysupgrade", "saved mtd"), files, cam=dict(claim="now", build="wfbng"), pick=(0, 0, 1),
+              answers=[(CONNECT, "go"), (CLAIMQ, "claimed"), (FLASHQ, "setup")]),
+        # the tick boxes
+        check("ticked Solo", "solo solo", ["package controller --vehicle solo", "tidy solo"], (CAMQ, "download"), files, cam={},
+              pick=(1, 0, 0)),
+        check("ticked OpenIPC", "camera camera", ["package controller --vehicle camera"], (CAMQ, "tidy solo", "download"), files,
+              cam={}, card5=True, pick=(0, 1, 0)),
+        check("ticked Solo and OpenIPC", "both solo", ["package controller --vehicle ask", "tidy solo"], (CAMQ, "download"), files,
+              cam={}, pick=(1, 1, 0)),
+        check("ticked Solo and camera", "solo solo camera done", ["package controller --vehicle solo", "camera restart"], (CAMQ,),
+              files, cam={}, answers=[(CONNECT, "go")], pick=(1, 0, 1)),
+        check("ticked OpenIPC and camera", "camera camera camera done", ["camera restart"], (CAMQ, "tidy solo"), files, cam={},
+              card5=True, answers=[(CONNECT, "go")], pick=(0, 1, 1),
+              order=("download all", "package controller", "restart controller", "home network", "sysupgrade ok")),
+        check("ticked all three", "both solo camera done", ["package controller --vehicle ask", "tidy solo", "camera restart"],
+              (CAMQ,), files, cam={}, answers=[(CONNECT, "go")], pick=(1, 1, 1)),
+        check("ticked camera alone: controller left alone", "flash camera camera done", ["saved mtd0.bin", "camera restart"],
+              (CAMQ, "package", "restart controller", "restart solo", "tidy", "update"), files, cam={}, answers=[(CONNECT, "go")],
+              pick=(0, 0, 1), order=("download all", "camera settings from the controller", "home network", "sysupgrade ok",
+                                     "camera set up ch149")),
+        check("camera alone, no Solo-NG on the controller: stops", "STOP This controller does not have Solo-NG yet", (),
+              ("package", "sysupgrade", "home network", "camera settings"), files, cam={}, no_ng=True, pick=(0, 0, 1)),
+        check("camera alone, older Solo-NG: stops", "STOP The camera settings of the Solo-NG", (),
+              ("package", "sysupgrade", "home network"), files, cam={}, old_ng=True, pick=(0, 0, 1)),
+        check("camera alone, no firmware: stops", "STOP Nothing was changed", (), ("camera settings", "sysupgrade"), files,
+              cam=dict(fw=False), answers=[("The camera firmware could not be downloaded", "skip")], pick=(0, 0, 1)),
+        check("camera alone, controller not found: stops", "STOP No controller found", (), ("sysupgrade",), files, cam={},
+              joined=False, pick=(0, 0, 1)),
+        engine.picked(0, 0, 0)[0] is None,
     ]
+    return all(r)
+
+
+def part1b():
+    """The networks the camera is looked for on."""
+    r = []
+    for ip, n, want in (("192.168.7.20", 22, "192.168.4 192.168.5 192.168.6 192.168.7"), ("192.168.1.20", 24, "192.168.1"),
+                        ("192.168.3.9", 23, "192.168.2 192.168.3"), ("10.0.9.4", 8, "10.0.8 10.0.9 10.0.10 10.0.11"),
+                        ("192.168.7.20", None, "192.168.4 192.168.5 192.168.6 192.168.7")):
+        ok = " ".join(camera.blocks(ip, n)) == want
+        print("%-62s %s" % ("camera search: %s/%s" % (ip, n), "ok" if ok else "FAILED"))
+        r.append(ok)
     return all(r)
 
 
@@ -330,6 +572,6 @@ def part2():
 
 
 if __name__ == "__main__":
-    a, b = part1(), part2()
+    a, b = part1() and part1b(), part2()
     print("PASS" if a and b else "FAIL", flush=True)
     os._exit(0 if a and b else 1)

@@ -1,13 +1,13 @@
 @echo off
-rem Pre-stage the cached OpenIPC camera firmware onto Artoo (/log/solo-openipc/camera-fw/)
-rem so the setup screen at http://10.1.1.1/ can flash a camera over 5.8 GHz offline.
-setlocal
-set FW=build\out\camera-fw\openipc.ssc30kq-nor-wfbng.tgz
-if not exist "%FW%" (
-    echo Missing %FW%. Run:
-    echo   powershell -ExecutionPolicy Bypass -File scripts\host\flash-camera.ps1 -Step prepare
+rem Copies the camera firmware archives in build/out/camera-fw/ onto Artoo (/log/solo-openipc/camera-fw/)
+rem for the over-the-air camera update on http://10.1.1.1/ . Keep the names: bin/camera_fw.py reads them.
+cd /d "%~dp0..\.."
+if not exist build\out\camera-fw\*-nor*.tgz (
+    echo No camera firmware in build\out\camera-fw . See docs\camera-flash.md section 7.
     exit /b 1
 )
 ssh -F scripts/host/ssh_config artoo "mkdir -p /log/solo-openipc/camera-fw" || exit /b 1
-scp -F scripts/host/ssh_config "%FW%" artoo:/log/solo-openipc/camera-fw/openipc.ssc30kq-nor-wfbng.tgz || exit /b 1
-echo Staged %FW% on artoo:/log/solo-openipc/camera-fw/
+for %%f in (build\out\camera-fw\*-nor*.tgz) do (
+    scp -F scripts/host/ssh_config "%%f" artoo:/log/solo-openipc/camera-fw/ || exit /b 1
+)
+ssh -F scripts/host/ssh_config artoo "ls -l /log/solo-openipc/camera-fw"

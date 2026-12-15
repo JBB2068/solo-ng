@@ -310,7 +310,7 @@ class StockHelper(object):
     """A bin/ script that runs while in stock mode with a Solo paired. It first starts once
     the A / B question at power-on is answered (boot.sh's ASKING file), so the question shows
     only the boot picture. Once running it stays up through short link drops.
-      stock_menu.py  HDMI OSD + settings menu + camera button (OSD=1, MENU=1 or CAM_BUTTON=1)
+      stock_menu.py  HDMI OSD + settings menu + camera button + last known position
       sprop_fill.py  starts the stock HDMI video when the Solo sends no sprop"""
 
     def __init__(self, name, wanted=lambda: True):
@@ -341,8 +341,8 @@ class StockHelper(object):
 
 def main():
     sock = None
-    helpers = [StockHelper("stock_menu", lambda: conf_value("OSD", "1") == "1" or conf_value("MENU", "1") == "1"
-                           or conf_value("CAM_BUTTON", "1") == "1"),
+    # stock_menu always runs: it also keeps the last known GPS position (bin/last_pos.py)
+    helpers = [StockHelper("stock_menu"),
                StockHelper("sprop_fill")]
     zoom = StockZoom()
     buf = ""

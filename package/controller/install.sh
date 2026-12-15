@@ -7,10 +7,13 @@
 #     --conf FILE        take the settings from another controller's openipc.conf
 #     --gs-key FILE      radio key of the controller (gs.key); not part of the package
 #     --drone-key FILE   the matching drone.key (for the air unit; the page offers it as a download)
-#     --vehicle solo|camera   what it will fly. Only fills in what is not there yet:
+#     --vehicle solo|camera|ask   what it will fly. Only fills in what is not there yet:
 #                        new settings: solo = Stock SoloLink at power-on, camera = start in
-#                        OpenIPC camera mode; no radio key yet: OpenIPC's public default
-#                        key (what cameras come with)
+#                        OpenIPC camera mode, ask = the controller screen asks at power-on
+#                        (A = Solo, B = OpenIPC camera); no radio key yet: OpenIPC's public
+#                        default key (what cameras come with)
+#     --set-vehicle      with --vehicle: set it also when there are settings already (the
+#                        owner chose it in the setup program just now)
 #     --no-splash        keep the stock 3DR boot pictures on HDMI. By default the Solo-NG
 #                        picture replaces them (install-boot-splash.sh; uninstall.sh undoes it)
 
@@ -31,7 +34,7 @@
 R=${SOLO_NG_ROOT:-}
 BASE=$R/opt/solo-openipc
 HERE=$(cd "$(dirname "$0")" && pwd)
-CHECK=0; CONF=; GSKEY=; DRONEKEY=; SPLASH=1; VEH=
+CHECK=0; CONF=; GSKEY=; DRONEKEY=; SPLASH=1; VEH=; SETVEH=0
 
 die() { echo "STOP: $*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
@@ -43,7 +46,8 @@ while [ $# -gt 0 ]; do
     --splash) SPLASH=1 ;;       # the default; kept for older scripts
     --no-splash) SPLASH=0 ;;
     --vehicle) VEH=$2; shift
-        case "$VEH" in solo|camera) ;; *) die "--vehicle solo or camera" ;; esac ;;
+        case "$VEH" in solo|camera|ask) ;; *) die "--vehicle solo, camera or ask" ;; esac ;;
+    --set-vehicle) SETVEH=1 ;;
     *) die "unknown option $1 (see the top of install.sh)" ;;
     esac
     shift
@@ -64,7 +68,14 @@ for f in "$GSKEY" "$DRONEKEY"; do
     [ -z "$f" ] || [ "$(wc -c < "$f")" = 64 ] || die "$f is not a WFB-NG key (64 bytes)"
 done
 for f in $R/etc/rc.local $R/etc/inittab; do [ -s $f ] || die "no $f"; done
-[ -e $R/var/run/solo-openipc-ng ] && die "the controller is in WFB-NG mode: hold A + B to go back first"
+if [ -e $R/var/run/solo-openipc-ng ]; then
+    # OpenIPC mode: only with the radio link paused (settings mode, Preset 1 + Preset 2), which
+    # is also how a PC or phone reaches the controller's Wi-Fi then. Never while armed.
+    [ -e $R/var/run/solo-openipc-settings ] || \
+        die "the controller is in OpenIPC mode: hold Preset 1 + Preset 2 for 3 s (settings mode) first"
+    grep -q '^veh_armed=1$' $R/var/run/solo-openipc-rc.status 2>/dev/null && die "the vehicle is ARMED: disarm it first"
+    echo "OpenIPC mode, settings mode: the radio link is paused"
+fi
 D=$R/opt; [ -d $D ] || D=$R/        # a controller fresh from 3DR has no /opt yet
 FREE=$(df -k $D 2>/dev/null | awk 'NR > 1 { n = $(NF-2) } END { print n + 0 }')
 [ "${FREE:-0}" -gt 20000 ] || die "only $FREE KB free"
@@ -104,12 +115,26 @@ OLD=$CONF
 [ -z "$OLD" ] && [ -s $BASE/etc/openipc.conf ] && OLD=$BASE/etc/openipc.conf
 python "$HERE/merge_conf.py" "$HERE/files/etc/openipc.conf" $OLD > $BASE/etc/openipc.conf.new || die "settings not merged"
 set_new() { sed -i "s|^$1=[^ #]*|$1=$2|" $BASE/etc/openipc.conf.new && grep -q "^$1=$2" $BASE/etc/openipc.conf.new || die "$1 not set"; }
-if [ -z "$OLD" ]; then
-    case "$VEH" in
-    solo)   set_new VEHICLE solo ;;
-    camera) set_new VEHICLE camera ;;
-    esac
+if [ -n "$VEH" ] && { [ -z "$OLD" ] || [ $SETVEH = 1 ]; }; then
+    set_new VEHICLE $VEH
+    echo "power-on mode: VEHICLE=$VEH"
 fi
+if [ -z "$OLD" ]; then
+    # A link ID of its own (Jon, 2026-12-15): two Solo-NG flyers in range never see each
+    # other's video or sticks, and nobody has to set it. A camera the setup flashes gets it
+    # too. Updates and --conf keep the one they have (older installs: OpenIPC's 7669206).
+    LID=$(python -c 'import random
+n = 7669206
+while n == 7669206: n = random.SystemRandom().randint(1, 16777215)
+print(n)') || die "no link ID"
+    set_new LINK_ID $LID
+    echo "link ID: $LID (made for this controller)"
+fi
+# 2026-12-14: stick rate default 50 -> 100 Hz (Jon). 50 was the old default and maximum.
+grep -q '^RC_RATE_HZ=50\([^0-9]\|$\)' $BASE/etc/openipc.conf.new && set_new RC_RATE_HZ 100
+# 2026-12-14: video FEC steps from the Solo days -> the camera default (Jon).
+grep -q '^FEC_LEVELS="8/12 8/14 8/16"' $BASE/etc/openipc.conf.new && \
+    sed -i -e 's|^FEC_LEVELS=.*|FEC_LEVELS="8/9 8/10 8/12 8/14"|' -e 's|^FEC_START=.*|FEC_START=8/12|' $BASE/etc/openipc.conf.new
 sh -n $BASE/etc/openipc.conf.new || die "merged settings are not valid shell"
 mv $BASE/etc/openipc.conf.new $BASE/etc/openipc.conf
 

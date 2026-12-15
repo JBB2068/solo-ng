@@ -142,8 +142,8 @@ def solo_ip():
         raise SoloError("no Solo paired")
 
 
-def run(cmd, stdin_text=""):
-    """Output of cmd run on the Solo; raises SoloError."""
+def ssh_args(cmd):
+    """(argv, env) for running cmd on the Solo; raises SoloError."""
     if not os.path.exists(DBM):
         raise SoloError("no dropbearmulti")
     try:
@@ -153,7 +153,26 @@ def run(cmd, stdin_text=""):
     env = dict(os.environ, HOME=SSH_HOME, USER="root", LOGNAME="root", DROPBEAR_PASSWORD=SOLO_PW)
     # -yy: no host key check; a Solo reflash changes its key. Only the paired Solo's
     # address on the controller's own Wi-Fi is ever used.
-    args = [DBM, "dbclient", "-yy", "-K", "5", "root@" + solo_ip(), cmd]
+    return [DBM, "dbclient", "-yy", "-K", "5", "root@" + solo_ip(), cmd], env
+
+
+def popen(cmd):
+    """Start cmd on the Solo and return the process; read its output from p.stdout
+    (for big files: nothing is held in memory). Raises SoloError."""
+    args, env = ssh_args(cmd)
+    devnull = open(os.devnull, "r+b")
+    try:
+        return subprocess.Popen(args, stdin=devnull, stdout=subprocess.PIPE, stderr=devnull,
+                                env=env, close_fds=True)
+    except OSError as e:
+        raise SoloError(str(e))
+    finally:
+        devnull.close()
+
+
+def run(cmd, stdin_text=""):
+    """Output of cmd run on the Solo; raises SoloError."""
+    args, env = ssh_args(cmd)
     try:
         p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, env=env, close_fds=True)

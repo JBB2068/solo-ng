@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solo-NG user manual</title>
+<meta name="description" content="User manual for Solo-NG on the 3DR Solo controller: installing, setting up an OpenIPC camera, flying, the HDMI menu, the phone page and troubleshooting.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  :root { --green: #70D800; --ink: #f2f4ef; --mute: #a3a99c; --bg: #111310; --card: #1b1e19; --warn: #ffcf4a; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 22px 64px; }
+  .logo { width: min(260px, 70%); height: auto; display: block; }
+  h1 { font-size: 1.6rem; line-height: 1.3; margin: 28px 0 8px; }
+  h2 { font-size: 1.3rem; margin: 48px 0 8px; padding-top: 14px; border-top: 1px solid #2c3029; }
+  h3 { font-size: 1.05rem; margin: 26px 0 6px; }
+  .mute { color: var(--mute); font-size: .95rem; }
+  .card { background: var(--card); border-radius: 10px; padding: 18px 22px; margin: 18px 0; }
+  .warn { border-left: 4px solid var(--warn); }
+  .card > :first-child { margin-top: 0; }
+  .card > :last-child { margin-bottom: 0; }
+  ol, ul { padding-left: 1.3em; }
+  a { color: var(--green); }
+  code { background: #262a23; padding: 1px 6px; border-radius: 4px; font-size: .92em; overflow-wrap: anywhere; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; margin: 10px 0 6px; font-size: .95rem; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #2c3029; vertical-align: top; }
+  th { color: var(--mute); font-weight: 600; }
+  table code { white-space: nowrap; overflow-wrap: normal; }
+  figure { margin: 18px 0; }
+  figure img { width: 100%; height: auto; border-radius: 8px; display: block; }
+  figcaption { color: var(--mute); font-size: .9rem; margin-top: 6px; }
+  footer { margin-top: 48px; color: var(--mute); font-size: .9rem; }
+  @media print { body { background: #fff; } :root { --ink: #111; --mute: #555; --card: #f3f3f3; --green: #2c6a00; } code { background: #eee; } }
+</style>
+</head>
+<body>
+<main>
+  <a href="/"><img class="logo" src="logo.svg" alt="SOLO-NG" width="260" height="36"></a>
+  <h1>User manual</h1>
+  <p class="mute">For Solo-NG 0.1.3 beta. <a href="/">Back to downloads</a></p>
+
+  <div class="card warn">
+    <p><b>Solo-NG is beta software and only partly tested on real hardware.</b> Take the props off for every install,
+       update and test. Before the first flight, do the <a href="#checks">checks before you fly</a>.</p>
+  </div>
+
+  <nav class="card" aria-label="Contents">
+    <ol>
+      <li><a href="#basics">What Solo-NG does</a></li>
+      <li><a href="#install">Install it on the controller</a></li>
+      <li><a href="#camera">Set up an OpenIPC camera</a></li>
+      <li><a href="#vehicle">Connect the camera to the flight controller</a></li>
+      <li><a href="#power">Switch on and choose a mode</a></li>
+      <li><a href="#checks">Checks before you fly</a></li>
+      <li><a href="#buttons">Sticks and buttons</a></li>
+      <li><a href="#osd">The HDMI display</a></li>
+      <li><a href="#menu">The HDMI menu</a></li>
+      <li><a href="#phone">The phone page and settings mode</a></li>
+      <li><a href="#link">Channel, link ID and radio key</a></li>
+      <li><a href="#cameras">More than one camera</a></li>
+      <li><a href="#video">Video link: adaptive or fixed</a></li>
+      <li><a href="#calibration">Calibration</a></li>
+      <li><a href="#lost">Finding a lost drone</a></li>
+      <li><a href="#files">Recordings and flight logs</a></li>
+      <li><a href="#ota">Update the camera over the air</a></li>
+      <li><a href="#update">Update or remove Solo-NG</a></li>
+      <li><a href="#trouble">When something doesn't work</a></li>
+    </ol>
+  </nav>
+
+  <h2 id="basics">1. What Solo-NG does</h2>
+  <p>Solo-NG gives a 3DR Solo controller two ways to fly:</p>
+  <div class="scroll"><table>
+    <tr><th></th><th>Solo mode (Stock SoloLink)</th><th>OpenIPC mode (OpenIPC 5 GHz)</th></tr>
+    <tr><td>Flies</td><td>A 3DR Solo</td><td>An ArduPilot vehicle with an OpenIPC camera running WFB-NG</td></tr>
+    <tr><td>Radio</td><td>2.4 GHz, the Solo's own link</td><td>5.8 GHz: video, sticks and telemetry on one link</td></tr>
+    <tr><td>Wi-Fi card</td><td>The original card or the WLE200NX</td><td>Compex WLE200NX only</td></tr>
+    <tr><td>Controller's Wi-Fi</td><td>On</td><td>Off while flying; <a href="#phone">settings mode</a> brings it back</td></tr>
+  </table></div>
+  <p>Both show the video, an on-screen display and a settings menu on the controller's HDMI port.
+     How to fit the 5 GHz card is on the <a href="/#card">download page</a>.</p>
+
+  <h2 id="install">2. Install it on the controller</h2>
+  <p>Solo-NG needs Open Solo 4. If the controller or the Solo runs something older, the setup offers to update it
+     and asks first. That update takes about 20 minutes and <b>erases settings and pairing</b>. Nothing may lose power
+     while it runs.</p>
+  <ol>
+    <li>Take the <b>props off</b>. Batteries at least half full. Only one controller may be switched on.</li>
+    <li>Switch on the controller. Switch on the Solo too if you use one. With Open Solo 4 already on the controller,
+        the Solo doesn't have to be on.</li>
+    <li>Open the setup. <a href="/#install">How to open it on Windows, Mac and Android</a>.</li>
+    <li>Say what you want to use the controller for. On Windows and Mac you tick boxes; the phone app asks.</li>
+    <li>Press <b>Install</b> and follow the questions. The computer or phone is offline while it is on the
+        controller's Wi-Fi.</li>
+  </ol>
+  <div class="scroll"><table>
+    <tr><th>Tick box (Windows, Mac)</th><th>What it does</th></tr>
+    <tr><td>Controller: fly the 3DR Solo</td><td>A normal Solo controller with the Solo-NG extras. Also checks the Solo, if it is on.</td></tr>
+    <tr><td>Controller: OpenIPC camera ground station</td><td>Needs the 5 GHz card. Tick both and the controller asks at power-on which one to use.</td></tr>
+    <tr><td>Camera: OpenIPC firmware</td><td>Puts OpenIPC on a camera and sets it up for this controller. Ticked alone, the controller's software stays as it is.</td></tr>
+  </table></div>
+  <p>Running the setup again keeps your settings, keys and link ID. The power-on mode changes to what you tick.</p>
+
+  <h2 id="camera">3. Set up an OpenIPC camera</h2>
+  <p>The setup can do this for you. It works for cameras with one of these two chips:</p>
+  <ul>
+    <li><b>SSC30KQ:</b> Eachine Sphere Link</li>
+    <li><b>SSC338Q:</b> RunCam WiFiLink 1 and 2, EMAX Wyvern Link, Caddx Fly, OpenIPC Thinker, Mario and URLLC AIO</li>
+  </ul>
+  <p class="mute">Only the Eachine Sphere Link has been flashed with this setup on a real camera so far. A RunCam
+     that already runs its own OpenIPC WFB-NG build refuses this firmware: the setup stops and changes nothing.</p>
+  <div class="card warn">
+    <p>Flashing <b>replaces everything on the camera</b>. The setup saves a copy of its flash on your computer or phone first.
+       Use a steady power supply, not a flight battery that may run low, and <b>never power the camera without
+       its antennas</b>.</p>
+  </div>
+  <ol>
+    <li>Start the setup while you are online: it downloads the camera firmware before it joins the controller's Wi-Fi.</li>
+    <li>Tick <b>Camera: OpenIPC firmware</b>, or answer yes when the phone app asks about a camera.</li>
+    <li>When the setup asks for it, connect the camera's <b>Ethernet</b> to your router and power the camera.
+        Wait a minute, then press <b>It is connected</b>.</li>
+    <li>The setup shows which camera it found and which firmware it gets. Check it and confirm.</li>
+    <li><b>Leave the camera on.</b> Writing takes about 3 minutes and the camera restarts by itself.</li>
+    <li>New OpenIPC firmware asks its owner for two things, in a window the setup opens. Type <code>view</code> to read
+        the license. If you agree, type <code>I agree</code>. Then choose a password of at least 8 characters and type it
+        twice. You don't see it while you type. Keep it: the setup doesn't store it.</li>
+    <li>The setup goes on by itself: it copies the radio key, channel and link ID from the controller and sets
+        H.264 video.</li>
+  </ol>
+  <p><b>Transmit power is set low</b> so the camera is safe on a bench. Before you fly, raise it in the HDMI menu under
+     <b>Camera (air side)</b>, <b>TX power</b>. Stay within what your country allows, and give the camera airflow.</p>
+
+  <h3>Setting a camera up by hand</h3>
+  <p>The <b>Air unit</b> section of the phone page shows the lines for your controller. The camera must have:</p>
+  <ul>
+    <li>H.264 video, at most 1080p30 or 720p60. The controller can't decode H.265.</li>
+    <li>The same channel, width, link ID and key as the controller.</li>
+    <li>LDPC and STBC off.</li>
+    <li>Telemetry router <code>mavfwd</code>. With <code>msposd</code>, the sticks don't reach the flight controller.</li>
+  </ul>
+
+  <h2 id="vehicle">4. Connect the camera to the flight controller</h2>
+  <p>Connect the camera's serial port to a free serial port of the flight controller: TX to RX, RX to TX and ground to
+     ground (3.3 V). Then set these ArduPilot parameters, with the props off:</p>
+  <div class="scroll"><table>
+    <tr><th>Parameter</th><th>Value</th><th>Why</th></tr>
+    <tr><td><code>SERIALn_PROTOCOL</code></td><td>2</td><td>MAVLink 2 on the port wired to the camera</td></tr>
+    <tr><td><code>SERIALn_BAUD</code></td><td>115</td><td>115200 baud</td></tr>
+    <tr><td><code>SYSID_MYGCS</code></td><td>255</td><td>Accepts the controller's sticks. Newer firmware may use another name</td></tr>
+    <tr><td><code>RC_OVERRIDE_TIME</code></td><td>1</td><td>Old stick values expire after 1 second</td></tr>
+    <tr><td><code>FS_GCS_ENABLE</code></td><td>1</td><td>Return home when the link is lost</td></tr>
+    <tr><td><code>FS_GCS_TIMEOUT</code></td><td>3</td><td>Where your firmware has it</td></tr>
+    <tr><td><code>FS_THR_ENABLE</code></td><td>1</td><td>Expired sticks count as a lost radio</td></tr>
+    <tr><td><code>FLTMODE_CH</code></td><td>5</td><td>Only used if you assign mode slots to buttons</td></tr>
+  </table></div>
+  <div class="card warn">
+    <p><b>Copters: use only flight modes that hold altitude</b>, such as Loiter, AltHold, PosHold, Brake, Land and RTL. The
+       Solo's throttle stick springs back to the middle. In Stabilize or Acro, the middle means half throttle.</p>
+  </div>
+
+  <h2 id="power">5. Switch on and choose a mode</h2>
+  <p>The setting <b>At power-on</b> decides how the controller starts:</p>
+  <div class="scroll"><table>
+    <tr><th>Setting</th><th>What happens</th></tr>
+    <tr><td>Stock SoloLink</td><td>Starts as a normal Solo controller</td></tr>
+    <tr><td>OpenIPC 5 GHz</td><td>Goes straight to the OpenIPC camera. Without the 5 GHz card it stays in Solo mode</td></tr>
+    <tr><td>Ask at bootup</td><td>The controller's screen asks: <b>A</b> for the Solo, <b>B</b> for OpenIPC. With no answer in 30 seconds it starts the one used last</td></tr>
+  </table></div>
+  <p>Change it on the <a href="#phone">phone page</a> under <b>Vehicle</b>, or in the HDMI menu under <b>Controller</b>.
+     It counts from the next power-on.</p>
+
+  <h2 id="checks">6. Checks before you fly</h2>
+  <p>Do all of these with the <b>props off</b>, after every install, update or change of vehicle.</p>
+  <ol>
+    <li><b>Picture:</b> live video on the HDMI screen, a signal value at the top right and <code>LOST 0</code>.</li>
+    <li><b>Telemetry:</b> flight mode, battery and GPS on the display.</li>
+    <li><b>Sticks:</b> connect the flight controller to Mission Planner by USB and open Radio Calibration. Every stick must
+        move its own bar, the right way. Only the pitch bar is meant to move opposite to the stick. A wrong direction
+        can be reversed on the phone page under <b>Sticks and RC channels</b>.</li>
+    <li><b>Failsafe:</b> while disarmed, enter settings mode (hold <b>Preset 1 + Preset 2</b> for 3 seconds). That stops the
+        radio link. The flight controller must report a failsafe within a few seconds. Leave settings mode the same way.</li>
+    <li><b>Power:</b> the camera's transmit power is set for flight, not for the bench.</li>
+    <li><b>Calibration:</b> if the flight controller got new firmware, do level and compass first.</li>
+    <li><b>Range:</b> walk away with the controller and watch the signal and <code>LOST</code> before you trust the link in the air.</li>
+  </ol>
+  <p>Make the first flight a short hover at 2 to 3 metres, in an open field with nobody near.</p>
+
+  <h2 id="buttons">7. Sticks and buttons</h2>
+  <p>In OpenIPC mode:</p>
+  <div class="scroll"><table>
+    <tr><th>Control</th><th>What it does</th></tr>
+    <tr><td><b>Fly</b>, click</td><td>Loiter</td></tr>
+    <tr><td><b>Fly</b>, hold</td><td>Arms. Hold again within 10 seconds to take off. In the air: lands</td></tr>
+    <tr><td><b>Home</b></td><td>Return home (RTL)</td></tr>
+    <tr><td><b>Pause</b></td><td>Copter: brake, then Loiter. Plane: Loiter</td></tr>
+    <tr><td><b>A</b> and <b>B</b></td><td>Copter: nothing until you set them. Plane: click for FBWA and FBWB, short hold for Cruise and Auto</td></tr>
+    <tr><td><b>A + B + Pause</b>, hold</td><td>Emergency motor stop. The vehicle falls</td></tr>
+    <tr><td><b>Preset 1</b>, hold about 3 s</td><td>Opens the HDMI menu (disarmed only)</td></tr>
+    <tr><td><b>Preset 1 + Preset 2</b>, hold 3 s</td><td>Settings mode on or off (disarmed only)</td></tr>
+    <tr><td><b>Camera button</b></td><td>Starts and stops recording on the controller</td></tr>
+    <tr><td>Wheel between the presets</td><td>Zoom, on cameras that ArduPilot can zoom</td></tr>
+  </table></div>
+  <p>Except for Fly, every button has three triggers: click, short hold and long hold. Each one can be a flight
+     mode, landing gear, gripper, gimbal lock, a servo or an RC channel. Set them in the HDMI menu or on the phone page.
+     Planes have their own set, chosen automatically.</p>
+  <p>In Solo mode the buttons work as on a normal Solo. <b>A</b> and <b>B</b> can be set on the phone page under
+     <b>Solo A / B buttons</b>.</p>
+
+  <h2 id="osd">8. The HDMI display</h2>
+  <div class="scroll"><table>
+    <tr><th>Where</th><th>What</th></tr>
+    <tr><td>Top left</td><td>Flight mode, armed or disarmed</td></tr>
+    <tr><td>Top middle</td><td>Heading</td></tr>
+    <tr><td>Top right</td><td>GPS satellites and fix, battery. Below it the video link</td></tr>
+    <tr><td>Bottom</td><td>Altitude and climb, distance and direction to home, ground speed</td></tr>
+  </table></div>
+  <p>In the video link panel, <b>FEC</b> counts packets that were lost and repaired: you don't see those. <b>LOST</b> counts
+     packets that could not be repaired: the picture breaks up. Signal bars are green above -70 dBm and amber above -80.
+     If <code>LOST</code> keeps rising, turn back.</p>
+  <p>Units, text size, colour and see-through are in the menu under <b>OSD look</b>. If the battery percentage is wrong,
+     set the battery type to LiPo or Li-ion and it is worked out from the voltage, shown with a <code>~</code>. Treat that
+     as an estimate.</p>
+
+  <h2 id="menu">9. The HDMI menu</h2>
+  <figure>
+    <img src="menu.png" alt="The Solo-NG settings menu over the video, with the flight display around it" width="1280" height="720" loading="lazy">
+    <figcaption>The main menu in OpenIPC mode, with sample values.</figcaption>
+  </figure>
+  <div class="scroll"><table>
+    <tr><th>Control</th><th>In the menu</th></tr>
+    <tr><td>Hold <b>Preset 1</b> about 3 s</td><td>Open or close</td></tr>
+    <tr><td>Right stick up / down</td><td>Move between rows</td></tr>
+    <tr><td>Right stick left / right</td><td>Change the value</td></tr>
+    <tr><td><b>A</b></td><td>Open a page, or the next value</td></tr>
+    <tr><td><b>B</b></td><td>Back. With unsaved changes it warns first</td></tr>
+    <tr><td><b>Pause</b></td><td>Save</td></tr>
+  </table></div>
+  <p>The menu opens only while the vehicle is <b>disarmed</b>. In OpenIPC mode it closes by itself as soon as the vehicle arms, when
+     you move the left stick or press Fly or Home.</p>
+  <div class="scroll"><table>
+    <tr><th>Page</th><th>What you can set</th></tr>
+    <tr><td>Ground station</td><td>Camera channel, link ID, video link, stick rate</td></tr>
+    <tr><td>Camera (air side)</td><td>Resolution, frame rate, bitrate, mirror and flip, transmit power, radio rate</td></tr>
+    <tr><td>OSD look</td><td>Units, battery type, text size, colour, see-through</td></tr>
+    <tr><td>Flight and plane mode buttons</td><td>What each button does</td></tr>
+    <tr><td>Controller</td><td>Power-on mode, menu button, record when armed, screen sleep</td></tr>
+    <tr><td>ArduPilot parameters</td><td>Common ones in plain words, or the full list</td></tr>
+    <tr><td>Calibration</td><td>Level, IMU and compass</td></tr>
+    <tr><td>Last position</td><td>Where the drone was last heard</td></tr>
+    <tr><td>Status</td><td>Signal, packets, temperature</td></tr>
+  </table></div>
+  <p class="mute">Solo mode has fewer pages: those for the OpenIPC link, the camera and the flight mode buttons are left out.</p>
+
+  <h2 id="phone">10. The phone page and settings mode</h2>
+  <ol>
+    <li>Join the controller's <code>SoloLink_...</code> Wi-Fi with a phone or computer.</li>
+    <li>Open <code>http://10.1.1.1/</code> in the browser.</li>
+  </ol>
+  <p>In OpenIPC mode the controller's one Wi-Fi card is busy with the video. Hold <b>Preset 1 + Preset 2</b> for
+     3 seconds to enter <b>settings mode</b>: video and sticks stop, and the Wi-Fi comes back. Hold them again, or
+     press <b>Back to video</b> on the page, to return.</p>
+  <div class="card warn">
+    <p>Settings mode stops the stick link, so it is <b>refused while the vehicle is armed</b>.</p>
+  </div>
+  <p>The page has everything from the menu that belongs to the controller, plus stick directions, trims, keys, recordings,
+     logs and camera updates. Anyone who knows the Wi-Fi password can open it, so you can also set a PIN.</p>
+
+  <h2 id="link">11. Channel, link ID and radio key</h2>
+  <p>The camera and the controller must agree on all three.</p>
+  <ul>
+    <li><b>Channel:</b> 161 (5805 MHz) at first. Use one that is allowed where you fly.</li>
+    <li><b>Link ID:</b> a number that keeps your packets apart from other pilots'. A new install makes its own.
+        Installs from before 0.1.3 keep the one they have, which is OpenIPC's standard number.</li>
+    <li><b>Radio key:</b> encrypts the link. New installs use the key OpenIPC cameras come with. <b>That key is public</b>:
+        anyone could use it to watch your video or send stick commands. Make your own pair once everything works.</li>
+  </ul>
+  <p><b>New channel or link ID:</b> change it in the HDMI menu under <b>Ground station</b> with the camera on. The
+     controller moves the camera first, then follows it. Never while armed.</p>
+  <p><b>New key:</b> on the phone page under <b>Link keys</b>, press <b>Generate new pair</b>. Download <code>drone.key</code> and put it
+     on the camera as <code>/etc/drone.key</code>, then restart the camera. There is no video until both sides have the new pair. The old keys are
+     kept on the controller. Never share the key files.</p>
+
+  <h2 id="cameras">12. More than one camera</h2>
+  <ol>
+    <li>On the phone page under <b>Radio link</b>, press <b>Add another camera</b> and give it a name. It gets its own link
+        ID and channel.</li>
+    <li>Set that camera up with the setup program, or by hand from the <b>Air unit</b> section.</li>
+    <li>Choose between cameras on the phone page or in the HDMI menu under <b>Ground station</b>. Never while armed.</li>
+  </ol>
+  <p>Cameras with their own channels can be powered at the same time. Two cameras on one channel disturb each
+     other, even with different link IDs.</p>
+
+  <h2 id="video">13. Video link: adaptive or fixed</h2>
+  <p>The camera sends spare packets so that lost ones can be repaired. More spares mean a steadier picture far away and
+     use more airtime. Set <b>Video link</b> in the HDMI menu under <b>Ground station</b>, or on the phone page:</p>
+  <div class="scroll"><table>
+    <tr><th>Setting</th><th>What it does</th></tr>
+    <tr><td>Adaptive FEC (standard)</td><td>Adds spares when packets are lost and removes them when the link is clean. Picture quality stays the same</td></tr>
+    <tr><td>Adaptive link (alink)</td><td>Also lowers picture quality and radio rate as the signal gets weaker, for more range</td></tr>
+    <tr><td>Fixed</td><td>Always the same, from 8/9 (fewest spares) to 8/16 (most)</td></tr>
+  </table></div>
+  <p class="mute">Both adaptive modes are new. Try them close by first. If the picture is worse, choose Fixed 8/12, OpenIPC's
+     own setting.</p>
+
+  <h2 id="calibration">14. Calibration</h2>
+  <p>In the HDMI menu, or on the phone page in Solo mode. Only while disarmed, props off.</p>
+  <ul>
+    <li><b>Level:</b> vehicle flat and still. Takes a second.</li>
+    <li><b>IMU (6 sides):</b> put the vehicle level, on its left side, right side, nose down, nose up and on its back, as
+        asked. Confirm each with <b>A</b>.</li>
+    <li><b>Compass:</b> outdoors, away from metal. Turn the vehicle slowly so that each side points down once, until every
+        compass says done. Then choose <b>Reboot autopilot</b>.</li>
+  </ul>
+
+  <h2 id="lost">15. Finding a lost drone</h2>
+  <p>The controller remembers the drone's last GPS position, also after it is switched off. While armed it is saved every
+     3 seconds, and once more when the drone disarms.</p>
+  <ul>
+    <li><b>HDMI menu:</b> Last position.</li>
+    <li><b>Phone page:</b> Last known position, with <b>Open in Google Maps</b>. The phone needs internet for the map, so
+        switch it back to mobile data.</li>
+  </ul>
+  <p>If the menu and settings mode are refused because the drone was armed when it was lost, switch the controller off and on.</p>
+
+  <h2 id="files">16. Recordings and flight logs</h2>
+  <p>In OpenIPC mode the <b>camera button</b> records the video on the controller, and <b>REC</b> shows on the display. The
+     menu's <b>Controller</b> page can start it at every arming. Download or delete recordings (<code>.ts</code>, plays in VLC) and
+     flight logs (<code>.tlog</code>) on the phone page under <b>Downloads</b>. In Solo mode the button starts and stops recording
+     on the Solo's own camera.</p>
+
+  <h2 id="ota">17. Update the camera over the air</h2>
+  <p>A camera that was set up with the Solo-NG setup can get new OpenIPC firmware over the 5.8 GHz link, without a cable.
+     It keeps its settings and key. Tested with the Eachine Sphere Link only.</p>
+  <ol>
+    <li>Props off, vehicle disarmed. Camera close by on a steady power supply, controller well charged.</li>
+    <li>Download the WFB-NG firmware for your camera's chip from
+        <a href="https://github.com/OpenIPC/builder/releases/tag/latest">OpenIPC's builder page</a>:
+        <code>openipc.ssc30kq-nor-wfbng.tgz</code> or <code>openipc.ssc338q-nor-wfbng.tgz</code>. Keep the file name, and don't use
+        files with <code>split</code> in the name.</li>
+    <li>On the phone page under <b>Camera firmware</b>, press <b>Upload .tgz firmware</b>, then <b>Flash camera over 5.8 GHz</b>.</li>
+    <li>The Wi-Fi goes off and the controller's screen shows the progress. It takes about 5 minutes. <b>Leave both on</b> and don't
+        press the presets until the screen says the camera is updated.</li>
+  </ol>
+  <p>The controller checks the camera's chip and the copied files first. If something doesn't match, it changes nothing.</p>
+
+  <h2 id="update">18. Update or remove Solo-NG</h2>
+  <p><b>Update:</b> download the new setup and run it again. If the controller is in OpenIPC mode, enter settings mode first.
+     Settings and keys are kept, and the old version is saved on the controller.</p>
+  <p><b>Remove:</b> connect to the controller over SSH and run <code>sh /opt/solo-openipc/uninstall.sh</code>, then restart it. Open
+     Solo 4 stays, and the controller is a normal Solo controller again.</p>
+
+  <h2 id="trouble">19. When something doesn't work</h2>
+  <div class="scroll"><table>
+    <tr><th>Problem</th><th>Try this</th></tr>
+    <tr><td>The controller's Wi-Fi is gone</td><td>It is in OpenIPC mode. Hold Preset 1 + Preset 2 for 3 seconds</td></tr>
+    <tr><td>"No 5GHz card"</td><td>OpenIPC needs the Compex WLE200NX. If it is fitted, check that it is seated</td></tr>
+    <tr><td>"NO VIDEO LINK"</td><td>Is the camera on, with antennas? Same channel, link ID and key? Is another controller or camera on the same channel?</td></tr>
+    <tr><td>Signal, but no picture</td><td>The camera must send H.264, at most 1080p30 or 720p60</td></tr>
+    <tr><td>Picture, but no telemetry</td><td>Check the serial wires and <code>SERIALn_PROTOCOL</code>, and that the camera uses <code>mavfwd</code></td></tr>
+    <tr><td>Telemetry, but the sticks do nothing</td><td>Check <code>SYSID_MYGCS</code>, the wire from the camera's TX, and <code>mavfwd</code></td></tr>
+    <tr><td>"Arming refused"</td><td>Read the message on the HDMI display: ArduPilot says why</td></tr>
+    <tr><td>"ARMED: no menu" or "ARMED: no settings"</td><td>Disarm first. If the vehicle was lost while armed, switch the controller off and on</td></tr>
+    <tr><td>The menu says "Camera not answering"</td><td>Camera pages need a working link. Wait a few seconds after the picture appears</td></tr>
+    <tr><td>The setup stops</td><td>Leave everything on and press Try again: what is done is kept. <b>Copy details</b> has the log</td></tr>
+    <tr><td>The setup can't find the camera</td><td>Camera and computer must be on the same router, and the computer not on the controller's Wi-Fi</td></tr>
+    <tr><td>The Solo doesn't connect after an update</td><td>Pair again: hold the Pair button under the Solo for 5 seconds, then A + B on the controller for 3 seconds</td></tr>
+  </table></div>
+  <p>Still stuck? Tell us on <a href="https://github.com/JBB2068/solo-ng/issues">GitHub</a> what you did and what the screen
+     said. Issues are public: leave out passwords, keys and your location.</p>
+
+  <footer>
+    Solo-NG is free software under the GPL-3.0. <a href="/source">Source code on GitHub</a>. Not affiliated with 3DR.
+  </footer>
+</main>
+</body>
+</html>

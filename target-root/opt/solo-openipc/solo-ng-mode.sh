@@ -77,7 +77,7 @@ to_ng() {
         [ -e $CAMERA_FLAG ] && echo "Solo-NG mode (camera)" || echo "Solo-NG mode"
         if [ -e $CAMERA_FLAG ] && [ -e /var/run/solo-openipc-flash-camera ]; then
             echo "starting queued camera firmware update"
-            python $BASE/bin/camera_flash.py >>$LOG_DIR/camera-flash.log 2>&1 &
+            python $BASE/bin/camera_flash.py >/dev/null 2>&1 &
         fi
     else
         echo "start failed, back to stock"
@@ -110,7 +110,7 @@ camera)
     # OpenIPC camera (Sphere Link) instead of a Solo: nothing to ask, and no
     # fallback to stock (rc_bridge.py skips it while $CAMERA_FLAG exists).
     [ -e $MODE_FLAG ] && { echo "already in Solo-NG mode"; exit 0; }
-    camera_channel
+    camera_link
     if ! card_can_tune; then
         echo "the Wi-Fi card can't tune channel $CHANNEL (CAMERA_CHANNEL): staying in stock mode"
         say "No 5GHz card: Stock"; exit 1

@@ -104,10 +104,20 @@ def main():
         m.stack, m.page, m.sel = [("main", 1, 0)], "camera", 2
         m.staged = {"video0.bitrate": "5000"}
 
+    def lastpos_page():
+        sample = os.path.join(out, "last-position.json")
+        with open(sample, "w") as f:
+            f.write('{"lat": 51.5007292, "lon": -0.1246254, "alt_msl": 61.3, "alt_rel": 42.5, '
+                    '"heading": 270.0, "fix": 3, "sats": 14, "armed": true, "time": 1797290000}')
+        M.last_pos.PATH = sample
+        m.stack, m.page, m.sel = [("main", 8, 0)], "lastpos", 0
+
     shot("main", lambda: None)
     shot("osd", osd)
     shot("params", params_page)
     shot("camera", camera_page)
+    shot("lastpos", lastpos_page)
+    os.remove(os.path.join(out, "last-position.json"))
     os.remove(bg)
 
 

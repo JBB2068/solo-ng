@@ -94,7 +94,13 @@ start_radio() {
     # OpenIPC camera: its IP tunnel (camera 10.5.0.10), for SSH / web to the camera.
     # Best effort: the sticks never depend on it.
     if [ -e $CAMERA_FLAG ] && [ "${TUNNEL:-0}" = 1 ]; then
-        start_tunnel || echo "tunnel not started (video and sticks unaffected)"
+        if start_tunnel; then
+            # Saved channel / width / link ID differ from the camera's: move the camera
+            # over the tunnel, then this radio (bin/camera.py --sync; never while armed).
+            nohup python $BASE/bin/camera.py --sync >>$LOG_DIR/camera-link.log 2>&1 </dev/null &
+        else
+            echo "tunnel not started (video and sticks unaffected)"
+        fi
     fi
 }
 
@@ -128,6 +134,31 @@ if [ $RADIO_ONLY = 1 ]; then
     start_radio || exit 1
     echo "radio started"
     exit 0
+fi
+
+# 0. Give this controller its own MAVLink component ID (once, saved in openipc.conf).
+#    The camera's rc_lock (docs/air-unit-settings.md, "One controller at a time") tells
+#    controllers apart by it: every controller's packets reach the camera from the same
+#    address, so the shared default 190 would make two controllers look like one.
+#    200-249, from the last two bytes of the Wi-Fi MAC (plain shell: the controller's
+#    BusyBox has no cksum). ArduPilot only checks the sysid (SYSID_MYGCS), so any compid
+#    works for the sticks. Written only when the result is valid, so a missing MAC can
+#    never leave an empty GCS_COMPID (rc_bridge would fail on it).
+if [ "$GCS_COMPID" = 190 ]; then
+    mac=$(cat /sys/class/net/$WLAN_IF/address 2>/dev/null || cat /sys/class/net/wlan0/address 2>/dev/null)
+    tail=${mac#??:??:??:??:}
+    hex=${tail%%:*}${tail##*:}
+    case "$hex" in
+    [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F])
+        new=$(( 200 + 0x$hex % 50 ))
+        if [ "$new" -ge 200 ] 2>/dev/null && [ "$new" -le 249 ]; then
+            sed -i -e "s/^GCS_COMPID=190\([^0-9]\)/GCS_COMPID=$new\1/" \
+                -e "s/^GCS_COMPID=190\$/GCS_COMPID=$new/" $BASE/etc/openipc.conf
+            echo "GCS_COMPID 190 -> $new (from $mac)"
+            GCS_COMPID=$new
+        fi ;;
+    *) echo "GCS_COMPID stays 190 (no usable Wi-Fi MAC: '$mac')" ;;
+    esac
 fi
 
 # 1. Redirect stm32's RC frames to the bridge.
@@ -176,5 +207,17 @@ if [ "${MENU:-1}" = 1 ] && [ -r $BASE/bin/menu.py ]; then
     ) &
     echo $! > /var/run/solo-openipc-menu.pid
     echo "menu loop pid $!"
+fi
+# 5. Video FEC for the OpenIPC camera (bin/fec_ctl.py, docs/video-fec.md): adaptive or fixed,
+#    sent to the camera over the tunnel. Low priority; the sticks never depend on it.
+if [ -e $CAMERA_FLAG ] && [ "${TUNNEL:-0}" = 1 ] && [ -r $BASE/bin/fec_ctl.py ]; then
+    (
+        while [ -e /var/run/solo-openipc-rc.run ]; do
+            nice -n 5 python $BASE/bin/fec_ctl.py >>$LOG_DIR/fec_ctl.log 2>&1
+            [ -e /var/run/solo-openipc-rc.run ] && { echo "fec_ctl.py exited, restarting"; sleep 2; }
+        done
+    ) &
+    echo $! > /var/run/solo-openipc-fec.pid
+    echo "fec_ctl loop pid $!"
 fi
 echo "started"

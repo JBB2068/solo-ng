@@ -46,6 +46,26 @@ class Ui(object):
         a = self.j.askPassword(title, text)
         return None if a is None else str(a)
 
+    def terminal(self, title, text, term):
+        """The camera's SSH window (camera.Terminal) until it is set up: what it shows goes to the screen, the
+        lines typed there go to the camera. Nothing of it is logged."""
+        shown = [None]
+
+        def step():
+            now = (term.text[-60000:], term.secret())
+            if now != shown[0]:
+                shown[0] = now
+                self.j.terminalText(*now)
+            keys = self.j.terminalKeys()
+            if keys:
+                term.send(str(keys))
+            return self.j.terminalStopped()
+        self.j.terminalOpen(title, text)
+        try:
+            return term.wait(step)
+        finally:
+            self.j.terminalClose()
+
 
 class Wifi(object):
     def __init__(self, j):

@@ -52,26 +52,34 @@
   <a class="btn" href="/download">Download Solo-NG Setup for Windows</a>
   <a class="btn btn2" href="/mac">Mac</a>
   <a class="btn btn2" href="/android">Android</a>
-  <div class="mute">Beta (0.1.2). One file of 120 to 135 MB, nothing else to install. Needs Wi-Fi and Windows, a Mac (Apple chip or
+  <div class="mute">Beta (0.1.3). One file of 120 to 135 MB, nothing else to install. Needs Wi-Fi and Windows, a Mac (Apple chip or
      Intel, tested on macOS 15) or an Android phone (7 or newer, tested on Android 14).</div>
 
-  <h2>New in 0.1.2</h2>
+  <p><a href="manual.html"><b>Read the user manual</b></a>: installing, setting up a camera, flying and troubleshooting.</p>
+
+  <h2>New in 0.1.3</h2>
   <ul>
-    <li><b>ArduPilot calibration</b> from the HDMI menu and the phone page: level, IMU (6 sides) and compass, plus
-        an autopilot reboot. Only while the vehicle is disarmed.</li>
-    <li><b>Programmable A / B buttons:</b> click, short hold and long hold can each be a flight mode or smart shot,
-        and holds can be landing gear, gimbal lock, gripper or a servo. Set them in the HDMI menu or on the phone page.
-        In Solo-NG mode every button trigger can also drive gear, gripper, gimbal lock, servos 5-10 or RC channels 5-8.</li>
-    <li><b>Camera button</b> in Solo mode starts and stops recording: a GoPro in the 3DR gimbal as before, other
-        cameras (for example SIYI through ArduPilot) with REC shown on the HDMI display.</li>
+    <li><b>Set up a new camera:</b> the setup puts OpenIPC on your camera, saves its old contents first and matches it to
+        your controller. See the <a href="manual.html#camera">list of chips</a>.</li>
+    <li><b>Choose what to install:</b> tick the Solo, OpenIPC and camera parts in the Windows and Mac setup. With Open
+        Solo 4 already on the controller, the Solo doesn't have to be on.</li>
+    <li><b>Camera updates over the air:</b> new OpenIPC firmware over the 5.8 GHz link, without a cable.</li>
+    <li><b>Adaptive video link:</b> more repair packets when the signal gets weak, fewer when it is clean. An option
+        also lowers the picture quality for more range.</li>
+    <li><b>Faster sticks:</b> stick commands go out 100 times a second instead of 50, and no longer lag behind when the
+        radio is busy.</li>
+    <li><b>Last known position:</b> the controller remembers where the drone was last heard, with a map link on
+        the phone page.</li>
+    <li><b>A link ID of its own</b> for every new install, and a choice between several cameras.</li>
   </ul>
   <p class="mute">These are new and only partly tested on real hardware.</p>
 
   <div class="card warn">
-    <b>Beta.</b> Solo-NG itself has been tested on real controllers with a 3DR Solo and with an OpenIPC camera. Of the
-    setup apps, the Android app has completed a real install on a controller and Solo that already had Open Solo 4; the
-    Open Solo firmware update, and the Windows and Mac setups, have passed simulated installs only so far. Use a spare
-    controller and Solo if you can, and keep a way to restore them (Open Solo clean install).
+    <b>Beta.</b> Solo-NG itself has been tested on real controllers with a 3DR Solo and with an OpenIPC camera. The
+    Windows setup has installed a real controller and flashed a real Eachine Sphere Link, and the Android app has installed a
+    real controller and Solo; all of them already had Open Solo 4. The Mac setup, flashing a camera from the phone and the
+    Open Solo firmware update have passed simulated runs only so far. Use a spare controller and Solo if you can, and keep a
+    way to restore them (Open Solo clean install).
   </div>
 
   <div class="card warn">
@@ -79,10 +87,11 @@
     one controller.
   </div>
 
-  <h2>How to install</h2>
+  <h2 id="install">How to install</h2>
   <ol>
-    <li>Switch on the Solo and the controller.</li>
-    <li>Open Solo-NG Setup (see below for Windows, Mac and Android) and press <b>Install</b>.</li>
+    <li>Switch on the controller, and the Solo if you use one.</li>
+    <li>Open Solo-NG Setup (see below for Windows, Mac and Android), choose what you want to install and press
+        <b>Install</b>.</li>
     <li>If either one runs older firmware, Setup installs Open Solo 4 first. This erases their settings and pairing.</li>
     <li>When it says done, switch both off and on.</li>
   </ol>
@@ -101,6 +110,7 @@
   <ul>
     <li>With the props off, check that every stick moves the right way.</li>
     <li>If the flight controller got new firmware, calibrate level and compass.</li>
+    <li>Go through the <a href="manual.html#checks">checks before you fly</a> in the manual.</li>
   </ul>
 
   <h2>Hardware</h2>
@@ -132,7 +142,7 @@
         The Wi-Fi name, password and pairing stay the same.</li>
   </ul>
 
-  <h2>Fitting the 5 GHz card</h2>
+  <h2 id="card">Fitting the 5 GHz card</h2>
   <p>Only needed for OpenIPC cameras. You need a <b>Compex WLE200NX</b> mini PCIe card (Atheros AR9280), a small
      Phillips screwdriver, a small flat screwdriver and something to keep the screws in.</p>
   <p><a href="https://www.youtube.com/watch?v=Wq20PRFslWY">Watch this video</a> first: it shows how to open the
@@ -165,8 +175,8 @@
      Compex WLE200NX Wi-Fi card for these.</p>
   <table>
     <tr><th>Camera</th><th>Inside</th><th>Status</th></tr>
-    <tr><td>Eachine Sphere Link</td><td>SigmaStar SSC30KQ</td><td>Flashed and set up; flight test next</td></tr>
-    <tr><td>RunCam WiFiLink 2</td><td>SigmaStar SSC338Q, RTL8812EU</td><td>Should work, untested</td></tr>
+    <tr><td>Eachine Sphere Link</td><td>SigmaStar SSC30KQ</td><td>Works: flashed by the setup, updated over the air, video and sticks tested on the ground</td></tr>
+    <tr><td>RunCam WiFiLink 2</td><td>SigmaStar SSC338Q, RTL8812EU</td><td>Set up by hand, still being tested. The setup can't reflash its own OpenIPC build</td></tr>
     <tr><td>RunCam WiFiLink (v1)</td><td>SigmaStar SSC338Q, RTL8812AU</td><td>Should work, untested</td></tr>
     <tr><td>OpenIPC Thinker / Mario AIO</td><td>SigmaStar SSC338Q</td><td>Should work, untested</td></tr>
     <tr><td>EMAX Wyvern Link Alpha / Alpha V2</td><td>OpenIPC</td><td>Should work, untested</td></tr>

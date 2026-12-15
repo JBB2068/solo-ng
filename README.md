@@ -9,6 +9,7 @@ and the Solo sticks sent back to the aircraft as MAVLink `RC_CHANNELS_OVERRIDE` 
 
 - Project plan and rules: [`CLAUDE.md`](CLAUDE.md)
 - Download the installer for Windows, Mac or Android: <https://solo-ng.open-solo.com/>
+- User manual: <https://solo-ng.open-solo.com/manual>
 - How to contribute: [`CONTRIBUTING.md`](CONTRIBUTING.md)
 - Air unit, boot default, OSD, RC bridge, settings page: [`docs/`](docs/)
 
@@ -31,7 +32,7 @@ pretend controller and Solo, and leaves the results as artifacts of the run. It 
 
 2. Mac, on a Mac with python.org's universal Python 3.13 and the libraries of the workflow's "Libraries for both kinds of Mac" step:
 
-       python scripts/host/make-setup-mac.py files 0.1.2
+       python scripts/host/make-setup-mac.py files 0.1.3
 
    The app is in `build/out/setup-mac/Solo-NG-Setup-Mac.zip`. It is not signed by Apple.
 

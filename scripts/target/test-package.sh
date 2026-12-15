@@ -41,7 +41,8 @@ inst --check; ok "check only: passes" "[ $? = 0 ]"; ok "check only: nothing inst
 inst --gs-key /tmp/pk1 --drone-key /tmp/pk2 --splash; rc=$?
 ok "clean install" "[ $rc = 0 ]"; [ $rc = 0 ] || cat $R/tmp/out
 B=$R/opt/solo-openipc
-ok "all package files there and unchanged" "(cd $P && grep ' files/' MANIFEST.md5 | sed 's| files/| |') > /tmp/pm && (cd $B && md5sum -c /tmp/pm >/dev/null 2>&1)"
+LID=$(val LINK_ID); ok "a link ID of its own" "[ $LID != 7669206 ] && [ $LID -ge 1 ] && [ $LID -le 16777215 ]"
+ok "all package files there and unchanged" "(cd $P && grep -v 'files/etc/openipc.conf$' MANIFEST.md5 | grep ' files/' | sed 's| files/| |') > /tmp/pm && (cd $B && md5sum -c /tmp/pm >/dev/null 2>&1)"
 ok "programs executable" "[ -x $B/boot.sh ] && [ -x $B/bin/wfb_rx ] && [ -x $B/bin/rc_bridge.py ] && [ -x $B/web/settings_server.py ]"
 ok "keys in place, private" "cmp -s /tmp/pk1 $B/keys/gs.key && cmp -s /tmp/pk2 $B/keys/drone.key && [ \"$(ls -l $B/keys/gs.key | cut -c1-10)\" = -rw------- ]"
 ok "starts at boot, real path" "grep -q '^\[ -x /opt/solo-openipc/boot.sh \] && /opt/solo-openipc/boot.sh' $R/etc/rc.local && tail -n 1 $R/etc/rc.local | grep -q '^exit 0'"
@@ -58,6 +59,7 @@ ok "tun.ko is for this kernel" "strings $B/lib/tun.ko 2>/dev/null | grep -q \"ve
 
 sed -i -e 's/^CHANNEL=[0-9]*/CHANNEL=6/' -e 's/^RC_REVERSE=""/RC_REVERSE="2 4"/' $B/etc/openipc.conf; echo 'MY_OWN=a b' >> $B/etc/openipc.conf
 inst; ok "update" "[ $? = 0 ]"
+ok "update keeps the link ID" "[ \$(val LINK_ID) = $LID ]"
 ok "update keeps settings" "[ \"\$(val CHANNEL)\" = 6 ] && [ \"\$(val RC_REVERSE)\" = '2 4' ] && [ \"\$(val MY_OWN)\" = 'a b' ]"
 ok "update keeps keys" "cmp -s /tmp/pk1 $B/keys/gs.key"
 ok "update made a backup" "ls $R/log/solo-openipc-backup/*.tar.gz >/dev/null 2>&1"
@@ -77,6 +79,11 @@ EOF
     ok "no shell errors in the settings" "[ -z \"\$(sh $B/etc/openipc.conf 2>&1)\" ]"
 fi
 touch $R/var/run/solo-openipc-ng; inst; ok "refused in WFB-NG mode" "[ $? != 0 ]"
+mkdir -p $R/var/run; touch $R/var/run/solo-openipc-settings; echo veh_armed=1 > $R/var/run/solo-openipc-rc.status
+inst; ok "settings mode, vehicle armed: refused" "[ $? != 0 ]"
+echo veh_armed=0 > $R/var/run/solo-openipc-rc.status
+inst; ok "settings mode (link paused): installs" "[ $? = 0 ]"
+rm -f $R/var/run/solo-openipc-settings $R/var/run/solo-openipc-rc.status
 sh $B/uninstall.sh >/dev/null 2>&1; ok "uninstall refused in WFB-NG mode" "[ $? != 0 ] && [ -d $B ]"; rm $R/var/run/solo-openipc-ng
 
 # Wi-Fi card swaps (wifi-card.sh)
@@ -104,9 +111,12 @@ ok "Wi-Fi settings as before" "stock_conf"
 
 # First-time defaults (--vehicle)
 fresh; inst --vehicle camera; ok "camera, first time: camera mode, OpenIPC's public key" "[ $? = 0 ] && [ \$(val VEHICLE) = camera ] && [ \$(md5sum < $B/keys/gs.key | cut -c1-32) = 24767056dc165963fe6db7794aee12cd ] && cmp -s $B/keys/gs.key $B/keys/drone.key"
-fresh; inst --vehicle solo; ok "Solo, first time: channel 1, Solo mode" "[ $? = 0 ] && [ \$(val VEHICLE) = solo ] && [ \$(val CHANNEL) = 1 ]"
-ok "Solo, first time: new private key pair" "[ \$(wc -c < $B/keys/gs.key) = 64 ] && [ \$(wc -c < $B/keys/drone.key) = 64 ] && ! cmp -s $B/keys/gs.key $B/keys/drone.key && [ \"$(ls -l $B/keys/gs.key | cut -c1-10)\" = -rw------- ]"
-m=$(md5sum < $B/keys/gs.key); sed -i 's/^CHANNEL=1/CHANNEL=11/' $B/etc/openipc.conf; inst --vehicle camera; ok "later runs leave settings and key alone" "[ \$(val CHANNEL) = 11 ] && [ \$(val VEHICLE) = solo ] && [ \"\$(md5sum < $B/keys/gs.key)\" = \"$m\" ]"
+fresh; inst --vehicle solo; ok "Solo, first time: Solo mode" "[ $? = 0 ] && [ \$(val VEHICLE) = solo ]"
+ok "Solo, first time: OpenIPC's public key, for a camera later" "[ \$(md5sum < $B/keys/gs.key | cut -c1-32) = 24767056dc165963fe6db7794aee12cd ] && [ \"$(ls -l $B/keys/gs.key | cut -c1-10)\" = -rw------- ]"
+m=$(md5sum < $B/keys/gs.key); sed -i 's/^CHANNEL=161/CHANNEL=149/' $B/etc/openipc.conf; inst --vehicle camera; ok "later runs leave settings and key alone" "[ \$(val CHANNEL) = 149 ] && [ \$(val VEHICLE) = solo ] && [ \"\$(md5sum < $B/keys/gs.key)\" = \"$m\" ]"
+inst --vehicle ask --set-vehicle; ok "--set-vehicle: the setup's choice replaces it, rest kept" "[ \$(val VEHICLE) = ask ] && [ \$(val CHANNEL) = 149 ]"
+inst --vehicle camera --set-vehicle; ok "--set-vehicle camera" "[ \$(val VEHICLE) = camera ]"
+fresh; inst --vehicle ask; ok "both, first time: asks at power-on" "[ $? = 0 ] && [ \$(val VEHICLE) = ask ]"
 fresh; sed -i '1s/.*/3.0.0/' $R/VERSION; inst; ok "refused on another firmware" "[ $? != 0 ] && [ ! -e $R/opt/solo-openipc ]"
 fresh; dd if=/tmp/pk1 of=/tmp/pk3 bs=10 count=1 2>/dev/null; inst --gs-key /tmp/pk3; ok "refused with a bad key" "[ $? != 0 ] && [ ! -e $R/opt/solo-openipc ]"
 cp -r $P /log/solo-ng-pkgbad; echo x >> /log/solo-ng-pkgbad/files/lib.sh; sh /log/solo-ng-pkgbad/install.sh >/dev/null 2>&1; ok "refused when damaged" "[ $? != 0 ] && [ ! -e $R/opt/solo-openipc ]"

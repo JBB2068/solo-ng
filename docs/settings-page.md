@@ -47,6 +47,7 @@ All values are checked against a whitelist on the controller before anything is 
 | Sticks | `RC_MAP` (source per channel), `RC_REVERSE`, `RC_TRIM`, `RC_SCALE`, `RC_RATE_HZ`, `MODE_BUTTONS` (an ArduCopter mode or FLTMODE slot for press / short hold / long hold of Fly, Home, Pause, A, B) | on Save (the bridge restarts within ~1 s) |
 | Screen and power | `IDLE_SCREEN`, `IDLE_TEXT`, `IDLE_SLEEP_MIN`, `DVR_AUTO_ARM`, A/B labels `BUTTON_LABEL_A/B` (flight screen, 19 chars), HDMI menu button `MENU_BUTTON` (Preset 1, Preset 2 or Camera long hold), `SETTINGS_PIN` | on Save (bridge settings when the sticks restart) |
 | Keys | download `gs.key` / `drone.key`, upload `gs.key` (64 bytes; the controller's now-stale `drone.key` is removed), generate a new pair (`wfb_keygen`) | at the next video start |
+| Downloads (second section, under Status) | camera recordings (`DVR_DIR`, `.ts`) and controller `.tlog` files (`TLOG_DIR`), with Download / Delete; the paired Solo's own logs in Stock SoloLink mode (`/log/dataflash/*`, saved as `solo-<name>.bin`, and `/log/*.tlog*`), read over the controller's SSH login to the Solo and streamed through, never deleted | nothing to apply |
 | Air unit | read-only snippet of the matching `wfb.yaml` / `wfb.conf` / majestic lines | copy to the air unit |
 
 Video bitrate, resolution, codec and downlink MCS live on the air unit, so the page only shows what to set there.
@@ -78,7 +79,10 @@ FEC / RSSI numbers from `wfb_rx`, telemetry packets, temperature, uptime, key fi
 Deploy: `scripts\host\deploy-web.cmd`, then reboot or `sh /opt/solo-openipc/web/restart-web.sh`.
 
 API: `GET /api/status`, `GET|POST /api/settings`, `POST /api/apply`, `POST /api/mode {"mode":"settings"|"video"}`,
-`GET /api/keys/gs.key|drone.key`, `POST /api/keys/gs.key` (raw 64 bytes), `POST /api/keys/generate`.
+`GET /api/keys/gs.key|drone.key`, `POST /api/keys/gs.key` (raw 64 bytes), `POST /api/keys/generate`,
+`GET /api/dvr|tlog` and `/api/dvr|tlog/file/<name>`, `POST /api/dvr|tlog/delete {"name"}`,
+`GET /api/solo/logs` and `/api/solo/file/<name>` (Solo logs, streamed). With a page PIN, plain download links send it in
+the `solong_pin` session cookie instead of `X-PIN`.
 
 ## Tested (2026-12-03, stock 2.4 GHz card, from the PC on the SoloLink Wi-Fi)
 

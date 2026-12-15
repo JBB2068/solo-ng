@@ -17,7 +17,7 @@ Since 2026-12-13 (Jon) the OSD and this menu also run in stock SoloLink mode. `b
 bridge's part passively: Preset 1 long hold opens it while a Solo is paired and disarmed, the right stick is copied
 from the stm32 daemon's RC packets, buttons come from TCP 5016, and parameter traffic goes up through one of
 telem_ctrl's own sockets. Pages: OSD look, Controller (power-on mode, switch to Solo-NG), ArduPilot parameters,
-Calibration, Status. Differences from Solo-NG: the sticks are not held at 1500 (stock sends them straight to the Solo; the menu is
+Calibration, Last position, Status. Differences from Solo-NG: the sticks are not held at 1500 (stock sends them straight to the Solo; the menu is
 disarmed-only), and A / B / Pause also reach the stock software. Logs: `/log/solo-openipc/stock_menu.log`,
 `osd-stock.log`, `menu-stock.log`. `OSD=0` / `MENU=0` in `openipc.conf` turn either off.
 
@@ -67,13 +67,14 @@ phone page's Save; the menu closes with it.
 
 | Page | What | Takes effect |
 |---|---|---|
-| Video link | channel, bandwidth, link ID, read-only | |
+| Ground station | link channel (5 GHz), uplink MCS, uplink FEC k / n, video link (VIDEO_FEC: Adaptive FEC, Adaptive link (alink) or a fixed FEC k/n, applies at once, docs/video-fec.md), stick rate (RC_RATE_HZ, 20-100 Hz, default 100); bandwidth, link ID and video signal read-only. A new channel is set on the camera first (over the tunnel, `wireless.channel`), then in `openipc.conf` (CAMERA_CHANNEL) and the controller's radio restarts on it (`settings-mode.sh relink`). If the camera doesn't answer, nothing changes and a second Save changes the controller only. MCS / FEC restart the uplink radio (`settings-mode.sh radio`), stick rate restarts the bridge. All refused while armed (Jon, 2026-12-14) | Save |
 | Camera (air side) | the OpenIPC camera's resolution, frame rate, bitrate, keyframes, mirror / flip, TX power and MCS, read and written over the IP tunnel (`camera-settings.md`) | Save to camera |
 | OSD look | units, distance / speed unit, text size, panel colour, opacity | at once (hdmi_osd re-reads `openipc.conf` within 1 s) |
 | Flight mode buttons | A, B, Pause, Home x click / short hold / long hold: an ArduCopter mode (not Land) or a mode slot. Fly is fixed: click Loiter, hold arm / take off / land (Jon, 2026-12-08) | Save restarts the bridge |
 | Controller | vehicle at power-on, screen sleep, record when armed, menu button (Preset 1, Preset 2 or Camera long hold); Use Browser Setup (video pauses, the SoloLink Wi-Fi comes back for http://10.1.1.1/) | vehicle: next power-on |
 | ArduPilot parameters | common parameters with friendly units and steps (RTL altitude and speed, loiter speed, climb / descent rate, lean angle, fence, link-loss action, `RC_OVERRIDE_TIME`, battery failsafe), and **All parameters**: the whole table by prefix (`ATC`, `BATT`, ...) | Save to vehicle |
 | Calibration | ArduPilot level, IMU (6 sides) and compass calibration, reboot autopilot (`calibration.md`) | on the vehicle |
+| Last position | last known GPS position of the drone, read-only (docs/last-position.md) | |
 | Status | video signal, FEC / lost, controller CPU temperature, channel, sticks | |
 
 Channel, link ID and keys are not editable here: both ends must change together and a mistake drops the link, so they

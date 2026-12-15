@@ -49,10 +49,40 @@
   <b>Preset 1 + Preset 2</b> for 3 seconds to enter or leave it. "Back to video" ends this Wi-Fi connection.</p>
 </section>
 
+<section id="lastPos">
+  <h2>Last known position</h2>
+  <div class="kv" id="lastPosInfo"><div>Position</div><div>No position recorded yet</div></div>
+  <div class="btns" id="lastPosBtns" style="display:none">
+    <a id="lastPosMap" target="_blank" rel="noopener"><button>Open in Google Maps</button></a>
+  </div>
+  <p class="hint">The drone's GPS position, saved on the controller while it flies (every few seconds) and when it disarms, in both Solo and OpenIPC modes. Kept after power-off, to help find a lost drone.</p>
+</section>
+
+<section id="downloads">
+  <h2>Downloads: recordings and flight logs</h2>
+  <div class="kv" id="dvrInfo"></div>
+  <h3 style="margin-top:10px">Video recordings (OpenIPC camera, .ts)</h3>
+  <div id="dvrList" class="hint">Loading…</div>
+  <h3 style="margin-top:14px">Flight logs saved by the controller (.tlog)</h3>
+  <div id="tlogList" class="hint">Loading…</div>
+  <h3 style="margin-top:14px">Stock SoloLink telemetry kept by the controller (solo.tlog)</h3>
+  <div id="stockList" class="hint">Loading…</div>
+  <h3 style="margin-top:14px">Flight logs on the Solo (Stock SoloLink)</h3>
+  <div id="soloList" class="hint">Loading…</div>
+  <p class="hint">Solo logs are read from the paired Solo over Wi-Fi: dataflash logs (saved as .bin, for
+  Mission Planner's log review) and .tlog telemetry logs. Nothing is deleted from the Solo.</p>
+  <div class="btns">
+    <button class="sec" id="dvrRefresh">Refresh</button>
+    <button class="warn" id="dvrClear">Delete all video</button>
+    <button class="warn" id="tlogClear">Delete all controller .tlog</button>
+  </div>
+</section>
+
 <section>
   <h2>Vehicle</h2>
   <div class="row"><label>At power-on<div class="hint">how the controller starts</div></label><select id="VEHICLE"><option value="camera">OpenIPC 5 GHz (camera)</option><option value="solo">Stock SoloLink</option><option value="ask">Ask at bootup</option></select></div>
   <div class="row"><label>Camera channel<div class="hint">OpenIPC 5 GHz (needs the dual-band card)</div></label><select id="CAMERA_CHANNEL"></select></div>
+  <p class="hint" id="chanClash" style="display:none;color:#e0a030"></p>
   <div class="btns">
     <button id="btnVehSave">Save (next power-on)</button>
     <button class="sec" id="btnVehNow">Save and switch now</button>
@@ -110,11 +140,21 @@
 <section>
   <h2>Radio link</h2>
   <div class="row"><label>Bandwidth</label><select id="BANDWIDTH"><option>HT20</option><option>HT40+</option><option>HT40-</option></select></div>
-  <div class="row"><label>link_id<div class="hint">OpenIPC default 7669206</div></label><input type="number" id="LINK_ID" min="0" max="16777215" style="width:120px"></div>
+  <div class="row" id="camRow" style="display:none"><label>Camera<div class="hint">each camera has its own link ID; the controller follows the one chosen</div></label>
+    <span><select id="camSel"></select> <button class="sec" id="camRemove">Remove</button></span></div>
+  <div class="row"><label>link_id<div class="hint" id="linkIdHint"></div></label><span><input type="number" id="LINK_ID" min="0" max="16777215" style="width:120px">
+    <button class="sec" id="linkIdNew">New</button></span></div>
   <div class="row"><label>Uplink MCS<div class="hint">0 = longest range</div></label><select id="MAV_MCS"></select></div>
   <div class="row"><label>Telemetry copies<div class="hint">also send the drone's MAVLink to these, e.g. 192.168.1.20:14550 (Mission Planner); blank = none</div></label><input type="text" id="MAV_GCS_FWD" maxlength="100" placeholder="none"></div>
+  <div class="row"><label>Video link (camera)<div class="hint">Adaptive FEC adds repair packets when video packets are lost and removes them when the link is clean. Adaptive link (OpenIPC alink) also lowers the video bitrate and radio rate as the signal weakens (sharper close in, longer range far out). Pick a fixed FEC to turn both off.</div></label><select id="VIDEO_FEC">
+    <option value="auto">Adaptive FEC (8/9 to 8/14)</option><option value="alink">Adaptive link: bitrate + FEC (alink)</option><option value="8/9">Fixed 8/9 (least overhead)</option>
+    <option value="8/10">Fixed 8/10</option><option value="8/12">Fixed 8/12 (OpenIPC default)</option>
+    <option value="8/14">Fixed 8/14</option><option value="8/16">Fixed 8/16 (most robust)</option></select></div>
   <div class="row"><label>Uplink FEC k / n</label><span><input type="number" id="MAV_FEC_K" min="1" max="32"> / <input type="number" id="MAV_FEC_N" min="1" max="32"></span></div>
-  <p class="hint">Video bitrate, resolution and downlink MCS are set on the air unit, not here. See "Air unit" below.</p>
+  <p class="hint">Camera channel, bandwidth and link_id are kept the same on the camera: on "Back to video" the
+  controller starts where the camera is, moves the camera over the link, then follows it (never while armed).
+  Video bitrate, resolution and downlink MCS are set on the air unit, not here. See "Air unit" below.</p>
+  <div class="btns"><button class="sec" id="camAdd">Add another camera</button></div>
 </section>
 
 <section>
@@ -123,7 +163,7 @@
     <thead><tr><th>Ch</th><th>Source</th><th>Rev</th><th>Trim µs</th><th>Travel %</th></tr></thead>
     <tbody id="rcTable"></tbody>
   </table>
-  <div class="row"><label>RC rate (Hz)</label><input type="number" id="RC_RATE_HZ" min="20" max="50"></div>
+  <div class="row"><label>RC rate (Hz)</label><input type="number" id="RC_RATE_HZ" min="20" max="100"></div>
   <h2 style="margin-top:12px">Flight mode buttons</h2>
   <p class="hint">Each button has three triggers: <b>Press</b> (a click), <b>Short hold</b> (held ½ to 2½ s, acts on release)
   and <b>Long hold</b> (held 3 s). Each can select an ArduCopter mode, sent straight to the flight controller. "Slot" entries
@@ -159,6 +199,8 @@
   <div class="row"><label>Units</label><select id="OSD_UNITS"><option value="metric">Metric</option><option value="imperial">Imperial</option></select></div>
   <div class="row"><label>Altitude and distance</label><select id="OSD_DIST_UNIT"><option value="">As units</option><option value="m">m / km</option><option value="ft">ft / mi</option></select></div>
   <div class="row"><label>Speed</label><select id="OSD_SPEED_UNIT"><option value="">As units</option><option value="ms">m/s</option><option value="kmh">km/h</option><option value="mph">mph</option><option value="kn">knots</option></select></div>
+  <div class="row"><label>Battery %<div class="hint">LiPo / Li-ion: from the pack voltage</div></label><select id="OSD_BATT_TYPE"><option value="auto">Flight controller</option><option value="lipo">LiPo</option><option value="liion">Li-ion</option></select></div>
+  <div class="row"><label>Battery cells</label><select id="OSD_BATT_CELLS"><option value="0">Auto</option><option value="1">1S</option><option value="2">2S</option><option value="3">3S</option><option value="4">4S</option><option value="5">5S</option><option value="6">6S</option><option value="7">7S</option><option value="8">8S</option><option value="9">9S</option><option value="10">10S</option><option value="11">11S</option><option value="12">12S</option><option value="13">13S</option><option value="14">14S</option></select></div>
   <div class="row"><label>Text size</label><select id="OSD_TEXT_SIZE"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select></div>
   <div class="row"><label>Background</label><select id="OSD_BG"><option value="dark">Dark</option><option value="grey">Grey</option><option value="blue">Blue</option><option value="none">None</option></select></div>
   <div class="row osd-p"><label>Opacity<div class="hint" id="opValP"></div></label><input type="range" id="OSD_OPACITY" min="10" max="100" step="5" style="width:160px"></div>
@@ -200,28 +242,14 @@
   <h2>Camera firmware (5.8 GHz OTA)</h2>
   <div class="kv" id="camFw"></div>
   <p class="hint">Updates an already-flashed OpenIPC wfbng camera (<code>10.5.0.10</code>) over the 5.8 GHz link,
-  keeping its <code>drone.key</code>, <code>wfb.yaml</code>, and SSH keys. Needs the 5.8 GHz card; progress appears on
+  keeping its <code>drone.key</code>, <code>wfb.yaml</code>, and SSH keys. The camera says which chip and board it
+  has, and gets the file for that or none. Never while armed. Needs the 5.8 GHz card; progress appears on
   the controller screen.</p>
   <div class="btns">
     <button class="sec" id="upCamFw">Upload .tgz firmware</button>
     <button class="warn" id="flashCam">Flash camera over 5.8 GHz</button>
   </div>
   <input type="file" id="camFwFile" accept=".tgz,.tar.gz" style="display:none">
-</section>
-
-<section>
-  <h2>Recordings (DVR) &amp; Flight Logs (.tlog)</h2>
-  <div class="kv" id="dvrInfo"></div>
-  <div id="dvrList" class="hint">Loading…</div>
-  <div class="btns">
-    <button class="sec" id="dvrRefresh">Refresh</button>
-    <button class="warn" id="dvrClear">Delete all video</button>
-  </div>
-  <h3 style="margin-top:14px">Telemetry Logs (.tlog)</h3>
-  <div id="tlogList" class="hint">Loading…</div>
-  <div class="btns">
-    <button class="warn" id="tlogClear">Delete all .tlog</button>
-  </div>
 </section>
 
 </main>
@@ -250,7 +278,7 @@ const MODE_OPTS = `<option value="">—</option>` + COPTER_MODES.map(m => `<opti
   + [1,2,3,4,5,6].map(n => `<option value="slot${n}">Slot ${n} (ch5)</option>`).join("") + AUX_OPTS;
 const PLANE_MODE_OPTS = `<option value="">—</option>` + PLANE_MODES.map(m => `<option value="${m}">${m.replace(/_/g," ")}</option>`).join("")
   + [1,2,3,4,5,6].map(n => `<option value="slot${n}">Slot ${n} (ch5)</option>`).join("") + AUX_OPTS;
-const OSD_KEYS = ["OSD","OSD_STYLE","OSD_UNITS","OSD_DIST_UNIT","OSD_SPEED_UNIT","OSD_TEXT_SIZE","OSD_BG","OSD_OPACITY","OSD_BG_OPACITY"];
+const OSD_KEYS = ["OSD","OSD_STYLE","OSD_UNITS","OSD_DIST_UNIT","OSD_SPEED_UNIT","OSD_BATT_TYPE","OSD_BATT_CELLS","OSD_TEXT_SIZE","OSD_BG","OSD_OPACITY","OSD_BG_OPACITY"];
 const OSD_BG_RGB = {dark:"18,20,26", grey:"62,66,74", blue:"16,34,70"};
 // panel colour as hdmi_osd shows it: its panel fill (14,18,26 @ 175) over the shade OSD_BG picks
 const OSD_PANEL_RGB = {dark:"31,37,48", grey:"47,53,64", blue:"25,39,66"};
@@ -290,6 +318,10 @@ function osdPreview() {
 }
 let pin = sessionStorage.getItem("pin") || "";
 let current = null;
+// Download links can't send the X-PIN header, so the PIN also goes in a session cookie.
+function setPin(p) { pin = p; sessionStorage.setItem("pin", pin);
+  document.cookie = "solong_pin=" + encodeURIComponent(pin) + "; path=/; SameSite=Strict"; }
+setPin(pin);
 
 function toast(msg, ms) { const t = $("toast"); t.textContent = msg; t.style.display = "block";
   clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", ms || 3000); }
@@ -297,7 +329,7 @@ function toast(msg, ms) { const t = $("toast"); t.textContent = msg; t.style.dis
 async function api(path, opts) {
   opts = opts || {}; opts.headers = Object.assign({"X-PIN": pin}, opts.headers || {});
   const r = await fetch(path, opts);
-  if (r.status === 401) { pin = prompt("PIN") || ""; sessionStorage.setItem("pin", pin); return api(path, opts); }
+  if (r.status === 401) { setPin(prompt("PIN") || ""); opts.headers["X-PIN"] = pin; return api(path, opts); }
   const ct = r.headers.get("Content-Type") || "";
   const body = ct.indexOf("json") >= 0 ? await r.json() : await r.blob();
   if (!r.ok) throw new Error(body.error || ("HTTP " + r.status));
@@ -320,7 +352,7 @@ function fill() {
 
 function show(s) {
   current = s;
-  ["BANDWIDTH","LINK_ID","MAV_MCS","MAV_FEC_K","MAV_FEC_N","RC_RATE_HZ","IDLE_SCREEN","IDLE_TEXT","IDLE_SLEEP_MIN","DVR_AUTO_ARM","BUTTON_LABEL_A","BUTTON_LABEL_B","MENU_BUTTON","MAV_GCS_FWD"].concat(OSD_KEYS)
+  ["BANDWIDTH","LINK_ID","MAV_MCS","MAV_FEC_K","MAV_FEC_N","RC_RATE_HZ","VIDEO_FEC","IDLE_SCREEN","IDLE_TEXT","IDLE_SLEEP_MIN","DVR_AUTO_ARM","BUTTON_LABEL_A","BUTTON_LABEL_B","MENU_BUTTON","MAV_GCS_FWD"].concat(OSD_KEYS)
     .forEach(k => $(k).value = s[k] === undefined ? "" : s[k]);
   osdPreview();
   for (let i = 0; i < 8; i++) {
@@ -332,12 +364,12 @@ function show(s) {
   $("SETTINGS_PIN").value = ""; $("SETTINGS_PIN").placeholder = s.PIN_SET ? "set (unchanged)" : "none";
   $("VEHICLE").value = s.VEHICLE || "solo";
   $("CAMERA_CHANNEL").value = s.CAMERA_CHANNEL || "161";
-  airSnippet();
+  airSnippet(); linkIdHint();
 }
 
 function collect() {
   const d = {};
-  ["BANDWIDTH","LINK_ID","MAV_MCS","MAV_FEC_K","MAV_FEC_N","RC_RATE_HZ","IDLE_SCREEN","IDLE_TEXT","IDLE_SLEEP_MIN","DVR_AUTO_ARM","BUTTON_LABEL_A","BUTTON_LABEL_B","MENU_BUTTON","MAV_GCS_FWD"].concat(OSD_KEYS)
+  ["BANDWIDTH","LINK_ID","MAV_MCS","MAV_FEC_K","MAV_FEC_N","RC_RATE_HZ","VIDEO_FEC","IDLE_SCREEN","IDLE_TEXT","IDLE_SLEEP_MIN","DVR_AUTO_ARM","BUTTON_LABEL_A","BUTTON_LABEL_B","MENU_BUTTON","MAV_GCS_FWD"].concat(OSD_KEYS)
     .forEach(k => d[k] = $(k).value);
   d.RC_MAP = []; d.RC_REVERSE = []; d.RC_TRIM = []; d.RC_SCALE = [];
   for (let i = 0; i < 8; i++) {
@@ -381,6 +413,41 @@ const VEH_NAMES = {camera: "OpenIPC 5 GHz (camera)", solo: "Stock SoloLink",
                    ask: "Ask at bootup"};
 function n(v, d) { return v === undefined || v === null || v === "" ? (d || "—") : v; }
 
+function fecTxt(f) {
+  const mode = f.mode === "auto" ? "adaptive FEC" : (f.mode === "alink" ? "adaptive link (alink)" + (f.score ? ", score " + f.score : "") : (f.mode ? "fixed " + f.mode : "adaptive FEC"));
+  if (f.active !== "1") return mode + " (applies while the camera video runs)";
+  if (f.connected !== "1") return mode + ", <span class=warnc>camera not reached</span>" + (f.error ? " (" + f.error + ")" : "");
+  return mode + ", camera at <b>" + (f.camera || "?") + "</b>" + (f.camera_default ? " (its own setting " + f.camera_default + ")" : "");
+}
+const FIX_SHORT = {0: "no GPS", 1: "no fix", 2: "2D fix", 3: "3D fix", 4: "DGPS", 5: "RTK float", 6: "RTK fixed"};
+function showLastPos(p, now) {
+  if (!p) {
+    $("lastPosInfo").innerHTML = "<div>Position</div><div>No position recorded yet</div>";
+    $("lastPosBtns").style.display = "none";
+    return;
+  }
+  let when = "unknown (no GPS time)";
+  if (p.time) {
+    when = new Date(p.time * 1000).toLocaleString();
+    const ago = (now || Date.now() / 1000) - p.time;
+    if (ago > -60) when += ago < 90 ? " (just now)" : ago < 5400 ? ` (${Math.round(ago / 60)} min ago)`
+      : ago < 172800 ? ` (${(ago / 3600).toFixed(1)} h ago)` : ` (${Math.floor(ago / 86400)} days ago)`;
+  }
+  const alt = (p.alt_rel !== null && p.alt_rel !== undefined ? p.alt_rel.toFixed(1) + " m above home" : "")
+    + (p.alt_msl !== null && p.alt_msl !== undefined ? (p.alt_rel !== null && p.alt_rel !== undefined ? ", " : "") + p.alt_msl.toFixed(1) + " m above sea level" : "");
+  const rows = [
+    ["Latitude, longitude", `<b>${p.lat.toFixed(7)}, ${p.lon.toFixed(7)}</b>`],
+    ["Altitude", alt || "—"],
+    ["Recorded", when],
+    ["GPS", (p.fix !== null && p.fix !== undefined ? (FIX_SHORT[p.fix] || "fix " + p.fix) : "—") + (p.sats !== null && p.sats !== undefined ? ", " + p.sats + " satellites" : "")],
+    ["Vehicle then", p.armed ? "armed (flying)" : "disarmed"],
+  ];
+  if (p.heading !== null && p.heading !== undefined) rows.splice(2, 0, ["Heading", Math.round(p.heading) + "°"]);
+  $("lastPosInfo").innerHTML = rows.map(r => `<div>${r[0]}</div><div>${r[1]}</div>`).join("");
+  $("lastPosMap").href = p.maps;
+  $("lastPosBtns").style.display = "";
+}
+
 async function refresh() {
   try {
     const s = await api("/api/status");
@@ -403,15 +470,17 @@ async function refresh() {
       ["Bridge", (s.procs["rc_bridge.py"] ? "<span class=ok>running</span>" : "<span class=badc>stopped</span>") + ", idle screen " + n(rc.idle_screen) + (rc.idle_sleep === "1" ? " (asleep)" : "")],
       ["Last mode button", n(rc.mode_req, rc.mode_slot && rc.mode_slot !== "0" ? "slot " + rc.mode_slot : "—")],
       ["Video link (last)", pkt ? `${pkt.all} pkts, FEC rec ${pkt.fec_rec}, lost ${pkt.lost}` + (antTxt ? "<br>" + antTxt : "") : "no data yet"],
+      ["Video link", fecTxt(s.video_fec || {})],
       ["Telemetry", rc.down_dgrams ? rc.down_dgrams + " packets in, " + n(rc.screen_tx, 0) + " frames to screen" : "none yet"],
       ["Temperature", s.temp_c !== null ? s.temp_c.toFixed(1) + " °C" : "—"],
       ["Uptime", s.uptime_s ? Math.round(s.uptime_s / 60) + " min" : "—"],
     ];
     $("status").innerHTML = rows.map(r => `<div>${r[0]}</div><div>${r[1]}</div>`).join("");
+    showLastPos(s.last_position, s.now);
     const k = s.keys || {};
     $("keys").innerHTML = ["gs.key","drone.key"].map(f => `<div>${f}</div><div>${k[f] ? k[f].md5.slice(0,12) + "… (" + k[f].mtime + ")" : "<span class=warnc>missing</span>"}</div>`).join("");
     const fw = s.camera_fw || {};
-    $("camFw").innerHTML = `<div>Staged firmware</div><div>${fw.staged ? `<span class=ok>${fw.name}</span> (${(fw.size / 1048576).toFixed(1)} MB, ${fw.mtime})` : "<span class=warnc>not staged</span>"}</div>`;
+    $("camFw").innerHTML = (fw.files || []).map(f => `<div>${f.for}</div><div><span class=ok>${f.name}</span> (${(f.size / 1048576).toFixed(1)} MB, ${f.mtime})</div>`).join("") || "<div>Firmware</div><div><span class=warnc>none on the controller</span></div>";
     $("flashCam").disabled = !fw.staged || !s.card_camera_channel_ok;
   } catch (e) { $("modeTag").textContent = "offline"; }
 }
@@ -435,33 +504,65 @@ async function calRefresh() {
   document.querySelectorAll("#calStart button").forEach(b => b.disabled = !c.present || c.armed);
 }
 
-async function load() { try { show(await api("/api/settings")); } catch (e) { toast("Load failed: " + e.message); } }
+async function load() { try { show(await api("/api/settings")); } catch (e) { toast("Load failed: " + e.message); } loadCams(); }
+
+// Link ID (Jon, 2026-12-15): a new install picks one of its own; 7669206 is OpenIPC's shared default.
+const DEFAULT_LINK_ID = "7669206";
+function linkIdHint() {
+  $("linkIdHint").textContent = $("LINK_ID").value === DEFAULT_LINK_ID
+    ? "OpenIPC's shared default: \"New\" makes it yours alone" : "this controller's own (OpenIPC default 7669206)";
+}
+// More than one camera: the choice only shows with two or more.
+let cams = null;
+function showCams(r) {
+  cams = r; const sel = $("camSel"); sel.innerHTML = "";
+  r.cameras.forEach((c, i) => sel.add(new Option(c.name + " (link " + c.LINK_ID + ", ch " + c.CAMERA_CHANNEL + ")", i)));
+  sel.value = r.active;
+  $("camRow").style.display = r.cameras.length > 1 ? "" : "none";
+}
+async function loadCams() { try { showCams(await api("/api/cameras")); } catch (e) { /* older server */ } }
+async function camAction(d, msg) {
+  try { const r = await api("/api/cameras", {method:"POST", body: JSON.stringify(d)}); showCams(r);
+    if (msg) toast(msg, 9000); show(await api("/api/settings")); }
+  catch (e) { toast(e.message, 7000); if (cams) $("camSel").value = cams.active; }
+}
 
 async function download(name) {
   try { const b = await api("/api/keys/" + name); const a = document.createElement("a");
     a.href = URL.createObjectURL(b); a.download = name; a.click(); } catch (e) { toast(e.message); }
 }
 
+const esc = s => String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+// kind: "dvr" / "tlog" (on the controller) or "solo" (read from the Solo; no delete)
 async function loadMedia(kind, listId, emptyMsg) {
+  const urls = {dvr: ["/api/dvr", "/api/dvr/file/"], tlog: ["/api/tlog", "/api/tlog/file/"],
+                stocktlog: ["/api/stocktlog", "/api/stocktlog/file/"],
+                solo: ["/api/solo/logs", "/api/solo/file/"]}[kind];
+  const noDelete = kind === "solo" || kind === "stocktlog";
   try {
-    const r = await api("/api/" + kind);
-    if (kind === "dvr") $("dvrInfo").innerHTML = `<div><b>Free space</b><span>${r.free_mb} MB</span></div><div><b>DVR</b><span><code>${r.dir}</code></span></div>`;
+    const r = await api(urls[0]);
+    if (kind === "dvr") $("dvrInfo").innerHTML = `<div><b>Free space</b><span>${r.free_mb} MB</span></div><div><b>Saved in</b><span><code>${esc(r.dir)}</code></span></div>`;
+    if (r.error) { $(listId).textContent = "Solo not reachable (" + r.error + "). Its logs show here in Stock SoloLink mode with the Solo on."; return; }
     if (!r.files.length) { $(listId).innerHTML = emptyMsg; return; }
     $(listId).innerHTML = r.files.map(f => {
       const sz = f.size >= 1048576 ? (f.size / 1048576).toFixed(1) + " MB" : (f.size / 1024).toFixed(0) + " KB";
       const dt = new Date(f.mtime * 1000).toLocaleString();
       return `<div class="row" style="justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #2b303a">`
-        + `<span><b>${f.name}</b> (${sz}, ${dt})</span>`
+        + `<span><b>${esc(f.name)}</b> (${sz}, ${dt})</span>`
         + `<span style="display:flex;gap:6px">`
-        + `<a class="btn sec" style="padding:4px 10px;text-decoration:none" href="/api/${kind}/file/${encodeURIComponent(f.name)}" download="${f.name}">Download</a>`
-        + `<button class="warn" style="padding:4px 10px" onclick="delMedia('${kind}','${f.name}')">Delete</button>`
+        + `<a class="btn sec" style="padding:4px 10px;text-decoration:none;background:var(--line);color:var(--text);border-radius:8px" href="${urls[1]}${encodeURIComponent(f.name)}">Download</a>`
+        + (noDelete ? "" : `<button class="warn" style="padding:4px 10px" data-del="${esc(f.name)}" data-kind="${kind}">Delete</button>`)
         + `</span></div>`;
     }).join("");
+    $(listId).querySelectorAll("button[data-del]").forEach(b => b.onclick = () => delMedia(b.dataset.kind, b.dataset.del));
   } catch (e) { $(listId).textContent = "Could not load: " + e.message; }
 }
 function loadDvr() {
   loadMedia("dvr", "dvrList", "No recordings yet. Click the Camera/Record button in video mode to start/stop.");
   loadMedia("tlog", "tlogList", "No telemetry logs yet. Saved automatically when a vehicle is connected.");
+  loadMedia("stocktlog", "stockList", "None yet. The stock controller software writes these while flying a Solo in Stock SoloLink mode.");
+  $("soloList").textContent = "Asking the Solo…";
+  loadMedia("solo", "soloList", "No logs on the Solo.");
 }
 async function delMedia(kind, name) {
   if (!confirm(name === "*" ? "Delete ALL " + kind + " files?" : "Delete " + name + "?")) return;
@@ -527,13 +628,40 @@ document.addEventListener("DOMContentLoaded", () => {
     .forEach(k => $(k).addEventListener("input", osdPreview));
   window.addEventListener("resize", osdPreview);
   $("btnReload").onclick = () => { load(); loadDvr(); };
+  $("LINK_ID").addEventListener("input", linkIdHint);
+  $("linkIdNew").onclick = () => {
+    let n; do { n = 1 + Math.floor(Math.random() * 16777215); } while (String(n) === DEFAULT_LINK_ID);
+    $("LINK_ID").value = n; linkIdHint(); airSnippet();
+    toast("New link ID " + n + ". Save, then Back to video: the camera is moved to it over the link first.", 9000);
+  };
+  // Another camera on this channel or the next one: only a warning (Jon, 2026-12-15).
+  const chanClash = () => {
+    const ch = +$("CAMERA_CHANNEL").value, el = $("chanClash");
+    const c = cams && cams.cameras.find((c, i) => i !== cams.active && Math.abs(+c.CAMERA_CHANNEL - ch) <= 4);
+    el.textContent = c ? c.name + " is on channel " + c.CAMERA_CHANNEL + ": with both powered on, the video will break up. Fine if only one is on at a time." : "";
+    el.style.display = c ? "" : "none";
+  };
+  $("CAMERA_CHANNEL").addEventListener("change", chanClash);
+  $("camSel").onchange = () => camAction({action: "choose", index: +$("camSel").value},
+    "Camera chosen. Video follows it on 'Back to video' (or now, if video is on).");
+  $("camRemove").onclick = () => {
+    if (!cams) return; const i = +$("camSel").value;
+    if (i === cams.active) { toast("Choose another camera first, then remove this one."); return; }
+    if (confirm("Forget " + cams.cameras[i].name + "?")) camAction({action: "remove", index: i});
+  };
+  $("camAdd").onclick = () => {
+    const name = prompt("Name for the new camera (it gets a link ID of its own):", "Camera " + ((cams ? cams.cameras.length : 1) + 1));
+    if (name === null) return;
+    camAction({action: "add", name: name},
+      "Added. The controller now expects the new camera: set it up with the setup program, or by hand with the Air unit settings below.");
+  };
   $("dvrRefresh").onclick = loadDvr;
   $("dvrClear").onclick = () => delMedia("dvr", "*");
   $("tlogClear").onclick = () => delMedia("tlog", "*");
   loadDvr();
   $("btnSave").onclick = async () => {
     try { const r = await api("/api/settings", {method:"POST", body: JSON.stringify(collect())});
-      if (collect().SETTINGS_PIN !== undefined) { pin = collect().SETTINGS_PIN; sessionStorage.setItem("pin", pin); }
+      if (collect().SETTINGS_PIN !== undefined) setPin(collect().SETTINGS_PIN);
       await api("/api/apply", {method:"POST"}); toast("Saved: " + r.saved.length + " settings. Sticks restart in a second; radio changes apply on 'Back to video'.", 7000); load();
     } catch (e) { toast("Not saved: " + e.message, 6000); }
   };
@@ -553,7 +681,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("camFwFile").onchange = async () => {
     const f = $("camFwFile").files[0]; if (!f) return;
     toast("Uploading camera firmware…", 20000);
-    try { await api("/api/camera/fw", {method:"POST", body: await f.arrayBuffer()}); toast("Camera firmware staged"); refresh(); }
+    try { await api("/api/camera/fw", {method:"POST", headers: {"X-File-Name": f.name.replace(/[^\x20-\x7e]/g, "_")}, body: await f.arrayBuffer()}); toast("Camera firmware saved"); refresh(); }
     catch (e) { toast(e.message, 6000); } $("camFwFile").value = "";
   };
   $("flashCam").onclick = async () => {

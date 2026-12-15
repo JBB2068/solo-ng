@@ -47,7 +47,7 @@ for a in "$@"; do
 done
 
 rm -f /var/run/solo-openipc-rc.run
-for f in rc menu wfb_tx-mav wfb_rx-mav $TUN_PIDS; do
+for f in rc menu fec wfb_tx-mav wfb_rx-mav $TUN_PIDS; do
     p=/var/run/solo-openipc-$f.pid
     [ -s $p ] && kill $(cat $p) 2>/dev/null
     rm -f $p
@@ -55,6 +55,8 @@ done
 # the python child of the restart loop
 for p in $(ps | grep '[r]c_bridge.py' | awk '{print $1}'); do kill $p; done
 for p in $(ps | grep '[m]enu.py' | awk '{print $1}'); do kill $p; done
+for p in $(ps | grep '[f]ec_ctl.py' | awk '{print $1}'); do kill $p; done
+rm -f /var/run/solo-openipc-fec
 
 [ $KEEP = 1 ] && exit 0
 restore_txqlen

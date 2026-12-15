@@ -11,7 +11,7 @@ R=${SOLO_NG_ROOT:-}
 BASE=$R/opt/solo-openipc
 die() { echo "STOP: $*" >&2; exit 1; }
 [ -d $BASE ] || die "Solo-NG is not installed"
-[ -e $R/var/run/solo-openipc-ng ] && die "the controller is in WFB-NG mode: hold A + B to go back first"
+[ -e $R/var/run/solo-openipc-ng ] && die "the controller is in OpenIPC mode: set its power-on mode to Stock SoloLink and restart it first"
 
 B=$R/log/solo-openipc-backup
 mkdir -p $B && chmod 700 $B || die "can't create $B"

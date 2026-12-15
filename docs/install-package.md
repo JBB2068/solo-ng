@@ -9,11 +9,12 @@ power-on choice picks which (`vehicle-choice.md`). WFB-NG 2.4 GHz with the Solo 
 
 One Windows file (192 MB, no installation, no internet needed while it runs). Open it, click **Install**, done. It joins the
 controller's Wi-Fi, finds the Solo, puts Open Solo 4.0.0 on first if something older runs, installs both halves, restarts both
-and checks that they come back. With Open Solo 4 already on both there is not a single question. Otherwise it asks only:
+and checks that they come back. The first page has tick boxes for what to install: controller for the Solo, controller for an OpenIPC camera, OpenIPC
+firmware on a camera (the phone app asks this instead). After that it asks only:
 
 | It asks | When |
 |---|---|
-| Solo or camera | no Solo answers |
+| Wait for the Solo or not | no Solo answers and the controller does not have Open Solo 4 yet. With Open Solo 4 on it, the Solo does not have to be on |
 | OK for the update | Open Solo 4 is missing (a clean install: settings and pairing are erased) |
 | Cube colour | old Solo whose Cube doesn't say (ArduCopter 3.5.7) |
 | Pair button, A + B | after an update: can't be done from the PC |

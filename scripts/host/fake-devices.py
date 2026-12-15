@@ -194,7 +194,7 @@ def run_here():
     same = {"controller": w.files.get(("controller", "/log/solo-ng-install/package.tar.gz")) ==
             open(core.payload()["controller.tar.gz"], "rb").read(),
             "solo": ("solo", "/log/solo-ng-install/package.tar.gz") not in w.files}    # nothing goes on the Solo
-    ok = how == "done" and text == core.DONE["solo"] + (core.CALIBRATE if OLD else "") and ui.steps == [0, 1, 2, 3, 4, 5, 6] and all(same.values())
+    ok = how == "done" and text == core.DONE["solo"] + (core.CALIBRATE if OLD else "") and ui.steps == [0, 1, 2, 3, 4, 5, 6, 7] and all(same.values())
     if not ok:
         print("\n".join(ui.lines[-40:]), how, text, ui.steps, same)
     print("whole setup against the pretend devices: %s" % ("PASS" if ok else "FAIL"), flush=True)

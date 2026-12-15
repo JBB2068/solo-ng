@@ -19,7 +19,7 @@ writes the changed ones.
 | Mirror / Flip | `image.mirror`, `image.flip` | off / on | video reload |
 | TX power | `wfb.yaml wireless.txpower` | 5 to 29 dBm (RTL8812EU: value x 50 mBm) | radio restart (video drops a few s) |
 | Radio rate (MCS) | `wfb.yaml broadcast.mcs_index` | MCS 0 to 3 | radio restart |
-| Channel / width | `wireless.channel`, `wireless.width` | shown only | — |
+| Channel / width | `wireless.channel`, `wireless.width` | shown only here: changed on both ends together (see Keeping the link in step) | — |
 | Camera CPU | `ipcinfo --temp` | shown only | — |
 
 Sizes and rates the controller can't decode are refused before anything is sent: width x height x fps must stay
@@ -56,3 +56,13 @@ By hand on the controller (camera mode): `python /opt/solo-openipc/bin/camera.py
    `powershell -ExecutionPolicy Bypass -File scripts\host\add-controller-key-to-camera.ps1 192.168.1.10`.
    It adds the key to the camera's `/root/.ssh/authorized_keys` and `/etc/dropbear/authorized_keys`.
 4. Camera mode, menu open, **Camera (air side)**: the rows should fill in. Logs: `menu.log` (`camera: ...` lines).
+
+## Keeping the link in step (Jon, 2026-12-14)
+
+The camera's channel, width and link ID must match the controller's. `etc/camera-link.conf` records what the camera
+is on (`bin/camera.py`). In camera mode `lib.sh` (`camera_link`) starts the controller's radio there, so the link
+always comes up. After the tunnel starts, `start-rc.sh` runs `camera.py --sync` (log `camera-link.log`): if
+`openipc.conf` asks for something else (CAMERA_CHANNEL, BANDWIDTH, LINK_ID, from the phone page or the HDMI menu's
+Ground station page), it sets `wireless.channel` / `wireless.width` / `broadcast.link_id` on the camera, records it,
+and runs `settings-mode.sh relink` so the controller follows. It waits while the vehicle is armed and retries for
+90 s if the camera doesn't answer, then stays where the camera is. The HDMI menu does the same at once on Save.

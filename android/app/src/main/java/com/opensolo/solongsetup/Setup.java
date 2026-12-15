@@ -33,6 +33,8 @@ public final class Setup {
     volatile boolean busy;
     volatile String askTitle, askText;
     volatile String[] askLabels;          // null: a password
+    volatile String termTitle, termHelp, termText = "";      // the camera's SSH window; termTitle null: closed
+    volatile boolean termSecret;          // it asks for a password now
     final StringBuilder log = new StringBuilder();
     final Wifi wifi;
     Runnable changed;
@@ -41,6 +43,8 @@ public final class Setup {
     private final Context app;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final LinkedBlockingQueue<Object> answers = new LinkedBlockingQueue<>();
+    private final LinkedBlockingQueue<String> keys = new LinkedBlockingQueue<>();
+    private volatile boolean termStop;
 
     static synchronized Setup get(Context c) {
         if (one == null) one = new Setup(c.getApplicationContext());
@@ -154,11 +158,34 @@ public final class Setup {
         return a instanceof String ? (String) a : null;
     }
 
+    public void terminalOpen(String title, String help) {
+        keys.clear();
+        termStop = termSecret = false;
+        termText = "";
+        termHelp = help;
+        termTitle = title;
+        changed();
+    }
+
+    public void terminalText(String s, boolean secret) { termText = s; termSecret = secret; changed(); }
+
+    /** What was typed since the last call, or null. Never logged: it can be the camera's password. */
+    public String terminalKeys() { return keys.poll(); }
+
+    public boolean terminalStopped() { return termStop; }
+
+    public void terminalClose() { termTitle = null; termText = ""; keys.clear(); changed(); }
+
+    void type(String s) { keys.offer(s); }
+
+    void stopTerminal() { termStop = true; }
+
     public void end(boolean ok, String s) {
         busy = false;
         text = s;
         notice = "";
         wifi.wanted = false;
+        termTitle = null;
         if (ok) step = 6;
         state = ok ? DONE : FAILED;
         if (BuildConfig.DEBUG) Log.i("solo-ng", "END " + (ok ? "done" : "failed") + ": " + s.replace('\n', ' '));

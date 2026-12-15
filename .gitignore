@@ -45,3 +45,5 @@ android/build/
 android/app/build/
 android/files/
 android/local.properties
+build/rc_lock/rc_lock
+build/rc_lock/rc_lock.arm

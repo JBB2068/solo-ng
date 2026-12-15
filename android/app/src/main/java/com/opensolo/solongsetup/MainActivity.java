@@ -11,8 +11,10 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputType;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -27,12 +29,14 @@ public class MainActivity extends Activity {
             GREY = Color.rgb(0x6b, 0x70, 0x66), RED = Color.rgb(0xb3, 0x26, 0x1e), NOTE = Color.rgb(0xff, 0xf4, 0xd6);
     // engine.STEPS
     private static final String[] STEPS = {"Connect to the controller", "Look for the Solo", "Open Solo 4",
-            "Install on the controller", "Install on the Solo", "Restart and check"};
+            "Install on the controller", "Tidy up the Solo", "Restart and check", "Flash the camera"};
 
     private Setup setup;
-    private TextView text, notice, what, log;
+    private TextView text, notice, what, log, term;
+    private ScrollView termScroll;
+    private EditText termLine;
     private final TextView[] steps = new TextView[STEPS.length];
-    private LinearLayout stepBox, panel, wifi;
+    private LinearLayout stepBox, panel, wifi, termBox;
     private ProgressBar bar;
     private Button go, details, copy;
     private String shown;                 // the question on the screen
@@ -54,6 +58,7 @@ public class MainActivity extends Activity {
         notice.setBackgroundColor(NOTE);
         notice.setPadding(dp(12), dp(10), dp(12), dp(10));
         panel = column(page, 8);
+        termBox = column(page, 8);
         wifi = column(page, 8);
         if (Wifi.canAsk()) wifi.addView(button("Connect", true, v -> {
             setup.wifi.wanted = false;
@@ -120,7 +125,8 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ drawing
     private void draw() {
-        boolean running = setup.state == Setup.RUNNING, asking = setup.askTitle != null && running;
+        boolean running = setup.state == Setup.RUNNING, asking = setup.askTitle != null && running,
+                terminal = setup.termTitle != null && running;
         if (running) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         int n = setup.step;
@@ -137,8 +143,9 @@ public class MainActivity extends Activity {
         show(notice, running && !note.isEmpty());
         set(notice, note);
         question(asking);
-        show(wifi, running && !asking && setup.wifi.wanted);
-        boolean working = (running && !asking) || setup.state == Setup.LOADING;
+        terminal(terminal);
+        show(wifi, running && !asking && !terminal && setup.wifi.wanted);
+        boolean working = (running && !asking && !terminal) || setup.state == Setup.LOADING;
         float part = setup.part;
         show(bar, working);
         show(what, working && !setup.what.isEmpty());
@@ -179,6 +186,64 @@ public class MainActivity extends Activity {
             panel.addView(button(labels[i], true, v -> setup.answer(n)));
         }
         panel.addView(button("Stop", false, v -> setup.answer(null)));
+    }
+
+    /** The camera's SSH window: its text, and a line to type that goes to the camera. */
+    private void terminal(boolean on) {
+        show(termBox, on);
+        if (!on) {
+            termBox.removeAllViews();
+            term = null;
+            return;
+        }
+        if (term == null) {
+            termBox.removeAllViews();
+            termBox.addView(label(setup.termTitle, 19, INK, true));
+            TextView help = label(setup.termHelp, 16, INK, false);
+            help.setPadding(0, dp(6), 0, dp(8));
+            termBox.addView(help);
+            term = label("", 12, Color.rgb(0xe8, 0xec, 0xe4), false);
+            term.setTypeface(Typeface.MONOSPACE);
+            term.setPadding(dp(8), dp(8), dp(8), dp(8));
+            termScroll = new ScrollView(this);
+            termScroll.setBackgroundColor(Color.rgb(0x10, 0x14, 0x10));
+            termScroll.addView(term);
+            termScroll.setOnTouchListener((v, e) -> {        // scroll this, not the page around it
+                v.getParent().requestDisallowInterceptTouchEvent(e.getAction() != MotionEvent.ACTION_UP);
+                return false;
+            });
+            termBox.addView(termScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(280)));
+            termLine = new EditText(this);
+            termLine.setSingleLine(true);
+            termLine.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            termLine.setOnEditorActionListener((v, id, e) -> {
+                if (e == null || e.getAction() == android.view.KeyEvent.ACTION_DOWN) sendLine();
+                return true;
+            });
+            termLine.setTag(null);
+            LinearLayout row = new LinearLayout(this);            // next to each other: the keyboard covers what is below
+            row.addView(termLine, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            row.addView(button("Send", true, v -> sendLine()));
+            termBox.addView(row);
+            termBox.addView(button("Stop", false, v -> setup.stopTerminal()));
+        }
+        Boolean secret = setup.termSecret;
+        if (!secret.equals(termLine.getTag())) {             // hidden while the camera asks for a password
+            termLine.setTag(secret);
+            termLine.setInputType(InputType.TYPE_CLASS_TEXT | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    : InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
+            termLine.setHint(secret ? "Type the password here" : "Type here");
+        }
+        if (!setup.termText.contentEquals(term.getText())) {
+            term.setText(setup.termText);
+            ScrollView s = termScroll;
+            s.post(() -> s.scrollTo(0, term == null ? 0 : term.getHeight()));
+        }
+    }
+
+    private void sendLine() {
+        setup.type(termLine.getText() + "\r");
+        termLine.setText("");
     }
 
     private static void set(TextView v, String s) { if (!s.contentEquals(v.getText())) v.setText(s); }
