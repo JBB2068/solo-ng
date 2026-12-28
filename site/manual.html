@@ -40,7 +40,7 @@
 <main>
   <a href="/"><img class="logo" src="logo.svg" alt="SOLO-NG" width="260" height="36"></a>
   <h1>User manual</h1>
-  <p class="mute">For Solo-NG 0.1.4 beta. <a href="/">Back to downloads</a></p>
+  <p class="mute">For Solo-NG 0.1.4 beta; most of it also applies to 2.0.0 beta 2 for Windows. <a href="/">Back to downloads</a></p>
 
   <div class="card warn">
     <p><b>Solo-NG is beta software and only partly tested on real hardware.</b> Take the props off for every install,
@@ -96,6 +96,15 @@
     <li>Press <b>Install</b> and follow the questions. The computer or phone is offline while it is on the
         controller's Wi-Fi.</li>
   </ol>
+  <div class="card warn" id="lights">
+    <p><b>When the Solo's arm lights keep changing colour.</b> While the Solo's flight controller is updated, its arm lights
+       change colour for a few minutes. Leave the Solo on and wait until they stop.</p>
+    <p>On some Solos, mostly ones that were never updated before, they never stop. If they still change after <b>10 full
+       minutes</b>, switch the Solo off, wait 5 seconds and switch it on again. Not earlier. Leave the controller on. The setup's
+       window may say never to switch the Solo off while the lights change; after 10 full minutes it is right to do it.</p>
+  </div>
+  <p><b>Open Solo 4.1.0:</b> use the Windows setup, 2.0.0 beta 2. Version 0.1.4 (Mac, Android) doesn't know 4.1.0 and offers to
+     put 4.0.0 in its place, which erases settings and pairing.</p>
   <div class="scroll"><table>
     <tr><th>Tick box (Windows, Mac)</th><th>What it does</th></tr>
     <tr><td>Controller: fly the 3DR Solo</td><td>A normal Solo controller with the Solo-NG extras. Also checks the Solo, if it is on.</td></tr>
@@ -382,6 +391,8 @@
     <tr><td>The menu says "Camera not answering"</td><td>Camera pages need a working link. Wait a few seconds after the picture appears</td></tr>
     <tr><td>The setup stops</td><td>Leave everything on and press Try again: what is done is kept. <b>Copy details</b> has the log</td></tr>
     <tr><td>The setup can't find the camera</td><td>Camera and computer must be on the same router, and the computer not on the controller's Wi-Fi</td></tr>
+    <tr><td>The Solo's arm lights never stop changing colour after an update</td><td>After 10 full minutes, switch the Solo off, wait 5 seconds and switch it on again. <a href="#lights">More</a></td></tr>
+    <tr><td>"The controller's screen firmware is not up to date yet", with Open Solo 4.1.0</td><td>That setup is too old for 4.1.0. Use the Windows setup, 2.0.0 beta 2 or newer</td></tr>
     <tr><td>The Solo doesn't connect after an update</td><td>Pair again: hold the Pair button under the Solo for 5 seconds, then A + B on the controller for 3 seconds</td></tr>
   </table></div>
   <p>Still stuck? Tell us on <a href="https://github.com/JBB2068/solo-ng/issues">GitHub</a> what you did and what the screen

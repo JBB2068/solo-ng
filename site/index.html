@@ -52,10 +52,26 @@
   <a class="btn" href="/download">Download Solo-NG Setup for Windows</a>
   <a class="btn btn2" href="/mac">Mac</a>
   <a class="btn btn2" href="/android">Android</a>
-  <div class="mute">Beta (0.1.4). One file of 120 to 135 MB, nothing else to install. Needs Wi-Fi and Windows, a Mac (Apple chip or
+  <div class="mute">Beta. Windows: 2.0.0 beta 2. Mac and Android: 0.1.4. One file of 120 to 135 MB, nothing else to install. Needs Wi-Fi and Windows, a Mac (Apple chip or
      Intel, tested on macOS 15) or an Android phone (7 or newer, tested on Android 14).</div>
 
+  <div class="card warn">
+    <b>Open Solo 4.1.0 on your controller or Solo?</b> Use the Windows setup, 2.0.0 beta 2. Don't use 0.1.4 (Mac, Android): it
+    doesn't know 4.1.0 and offers to put Open Solo 4.0.0 in its place, which erases settings and pairing.
+  </div>
+
   <p><a href="manual.html"><b>Read the user manual</b></a>: installing, setting up a camera, flying and troubleshooting.</p>
+
+  <h2>New in 2.0.0 beta 2 (Windows)</h2>
+  <ul>
+    <li><b>Works with Open Solo 4.1.0</b> (MAVLink 2). Open Solo 4.0.0 still works. The setup doesn't contain 4.1.0: it puts
+        4.0.0 on units that still have 3DR's own software.</li>
+    <li><b>One more step for the Solo:</b> after the install, with the Solo on and disarmed, open
+        <code>http://10.1.1.1/controller</code> on the controller's Wi-Fi and press <b>Install</b> or <b>Update</b> for the
+        Solo's part.</li>
+  </ul>
+  <p class="mute">A beta tester has installed it on a controller with Open Solo 4.1.0.
+     <a href="https://github.com/JBB2068/solo-ng/releases/tag/v2.0.0-beta.2">Release notes</a>.</p>
 
   <h2>New in 0.1.4</h2>
   <ul>
@@ -99,7 +115,8 @@
     <li>Switch on the controller, and the Solo if you use one.</li>
     <li>Open Solo-NG Setup (see below for Windows, Mac and Android), choose what you want to install and press
         <b>Install</b>.</li>
-    <li>If either one runs older firmware, Setup installs Open Solo 4 first. This erases their settings and pairing.</li>
+    <li>If either one runs older firmware, Setup installs Open Solo 4 first. This erases their settings and pairing.
+        If the Solo's arm lights never stop changing colour, see <a href="manual.html#lights">the manual</a>.</li>
     <li>When it says done, switch both off and on.</li>
   </ol>
   <p><b>Windows:</b> run <code>Solo-NG-Setup.exe</code>. The PC joins the controller's Wi-Fi by itself. Windows may say
