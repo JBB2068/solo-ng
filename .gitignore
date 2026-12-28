@@ -35,6 +35,9 @@ __pycache__/
 build/hdmi_osd/font_atlas.h
 build/hdmi_osd/hdmi_osd
 build/hdmi_osd/hdmi_osd.arm
+build/cockpit_video/cockpit_video
+build/cockpit_video/cockpit_video.arm
+build/cockpit_video/cockpit_video.test
 # This owner's controller settings (make-package / install-controller)
 config/local/
 # Host keys of controllers set up with install-controller.ps1
@@ -47,3 +50,15 @@ android/files/
 android/local.properties
 build/rc_lock/rc_lock
 build/rc_lock/rc_lock.arm
+# Shared Claude Code / Antigravity memory notes (device access details; this PC only)
+.agent-memory/
+# Cloudflare tool cache
+.wrangler/
+build/web_front/web_front
+build/web_front/web_front.arm
+build/web_front/web_front.test
+
+# Saved settings and logs of Jon's devices
+backup/pair-*/
+build/rc_tx/rc_tx
+build/rc_tx/rc_tx.arm

@@ -91,10 +91,11 @@ if [ $RADIO = 1 ]; then
     fi
 
     # 3. wfb_rx: decrypt video radio port -> 127.0.0.1:$VIDEO_PORT
-    $BASE/bin/wfb_rx -K $KEY -i $LINK_ID -p $VIDEO_RADIO_PORT -R $PCAP_RCVBUF \
-        -c 127.0.0.1 -u $VIDEO_PORT -l 1000 $WLAN_IF >>$LOG_DIR/wfb_rx-video.log 2>&1 &
-    echo $! > /var/run/solo-openipc-wfb_rx.pid
-    echo "wfb_rx pid $!"
+    #    run_logged (lib.sh): log through a pipe, so a busy flash never holds wfb_rx.
+    run_logged /var/run/solo-openipc-wfb_rx.pid $LOG_DIR/wfb_rx-video.log \
+        $BASE/bin/wfb_rx -K $KEY -i $LINK_ID -p $VIDEO_RADIO_PORT -R $PCAP_RCVBUF \
+        -c 127.0.0.1 -u $VIDEO_PORT -l 1000 $WLAN_IF
+    echo "wfb_rx pid $RUN_PID"
 fi
 
 # 4. Hardware decode to HDMI. No h264parse in GStreamer 0.10 here; vpudec takes

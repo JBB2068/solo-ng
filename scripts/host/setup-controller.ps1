@@ -238,7 +238,7 @@ if ($flies -eq 'solo' -and -not $Check) {
     for ($i = 0; $i -lt 120; $i++) {
         $t = (Invoke-On solo $q 2>$null | Out-String)
         if ($t -match 'CLEAR') { break }
-        if ($i -eq 0) { Write-Host 'The Cube is still to be updated: leave the Solo on, its lights change colours for a few minutes...' -ForegroundColor Yellow }
+        if ($i -eq 0) { Write-Host 'The Cube is still to be updated: leave the Solo on, its lights change colours for a few minutes. If they still do after 10 full minutes, switch the Solo off, wait 5 seconds and switch it on again.' -ForegroundColor Yellow }
         Wait-Step 1
     }
     if ($t -notmatch 'CLEAR') { Stop-Here 'the Cube update has not finished. Look at the Firmware Update tab on http://10.1.1.10/ , then run this again.' }

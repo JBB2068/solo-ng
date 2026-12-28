@@ -50,6 +50,7 @@ ASKING = "/var/run/solo-openipc-asking"   # boot_ask.py is asking A / B (boot.sh
 MSG_FILE = "/var/run/solo-openipc-mode.msg"     # solo-ng-mode.sh: why it didn't switch
 CONF = "/opt/solo-openipc/etc/openipc.conf"
 CMD = ["sh", "/opt/solo-openipc/solo-ng-mode.sh", "ng"]
+COCKPIT_VIDEO = "/opt/solo-openipc/bin/cockpit_video"
 START_TEXT = {"solo": "Stock SoloLink",
               "camera": "Starting OpenIPC 5G", "ask": ""}
 START_AT_UPTIME_S = 40  # show the power-on mode once the stm32 screen is past its boot picture
@@ -57,7 +58,7 @@ START_SHOW_S = 15.0
 
 # The same messages as full-screen pages: top-bar text -> (title, body lines).
 # Anything else (solo-ng-mode.sh's reasons) becomes "Can't switch" + the text.
-AB_HINT = "~Camera: Vehicle on 10.1.1.1"
+AB_HINT = "~Camera: 10.1.1.1/controller"
 PAGES = {
     "Stock SoloLink": ("Stock |SoloLink", ["{Controller is in stock mode", "",
                                            "Use the Solo app as usual"]),
@@ -311,11 +312,16 @@ class StockHelper(object):
     the A / B question at power-on is answered (boot.sh's ASKING file), so the question shows
     only the boot picture. Once running it stays up through short link drops.
       stock_menu.py  HDMI OSD + settings menu + camera button + last known position
-      sprop_fill.py  starts the stock HDMI video when the Solo sends no sprop"""
+      sprop_fill.py  starts the stock HDMI video when the Solo sends no sprop
+      cockpit_video  the Cockpit's live video for phones and PCs (a C program)
+      site_server.py  Solo Web Utility's pages and login, also without a Solo (web_front sends
+                      the browsers there)
+      param_server.py  its parameters, presets and calibration (the same way)
+      cockpit_server.py  its Cockpit's live data and buttons (the same way)"""
 
-    def __init__(self, name, wanted=lambda: True):
-        self.name, self.wanted = name, wanted
-        self.argv = ["python", "/opt/solo-openipc/bin/%s.py" % name]
+    def __init__(self, name, wanted=lambda: True, argv=None, alone=False):
+        self.name, self.wanted, self.alone = name, wanted, alone
+        self.argv = argv or ["python", "/opt/solo-openipc/bin/%s.py" % name]
         self.p = None
         self.next = 0.0
 
@@ -330,7 +336,7 @@ class StockHelper(object):
                 self.p = None
                 log("%s.py stopped (Solo-NG)" % self.name)
             return
-        if self.p is None and now >= self.next and solo_paired() and not os.path.exists(ASKING) and \
+        if self.p is None and now >= self.next and (self.alone or solo_paired()) and not os.path.exists(ASKING) and \
                 self.wanted():
             self.next = now + 10.0
             out = open("/log/solo-openipc/%s.log" % self.name, "a")
@@ -343,7 +349,14 @@ def main():
     sock = None
     # stock_menu always runs: it also keeps the last known GPS position (bin/last_pos.py)
     helpers = [StockHelper("stock_menu"),
-               StockHelper("sprop_fill")]
+               StockHelper("sprop_fill"),
+               StockHelper("cockpit_video", lambda: conf_value("COCKPIT_VIDEO", "1") == "1" and
+                           os.access(COCKPIT_VIDEO, os.X_OK), [COCKPIT_VIDEO, "--auth", "127.0.0.1:8094"]),
+               StockHelper("site_server", lambda: conf_value("WEB_FRONT", "1") == "1", alone=True),
+               StockHelper("param_server", lambda: conf_value("PARAM_SERVER", "1") == "1" and
+                           conf_value("WEB_FRONT", "1") == "1"),
+               StockHelper("cockpit_server", lambda: conf_value("COCKPIT_SERVER", "1") == "1" and
+                           conf_value("WEB_FRONT", "1") == "1")]
     zoom = StockZoom()
     buf = ""
     held = {}

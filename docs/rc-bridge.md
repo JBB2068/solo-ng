@@ -18,6 +18,38 @@ rc_bridge.py --RC_CHANNELS_OVERRIDE 50 Hz + HEARTBEAT 1 Hz--> 127.0.0.1:14560 --
 wfb_rx -p 16 --> 127.0.0.1:14600 --> rc_bridge.py --MAVLink v1--> 127.0.0.1:5015 --> stm32 daemon --> STM32 screen
 ```
 
+### The C stick sender, `rc_tx` (since 2026-12-18, `RC_SENDER=c`, the default)
+
+```
+127.0.0.1:15005 --> rc_tx (C, SCHED_FIFO 40, memory locked) --RC_CHANNELS_OVERRIDE--> 127.0.0.1:14560 --> wfb_tx
+                      |  every stick frame, unchanged --> 127.0.0.1:15007 --> rc_bridge.py (menu, activity)
+                      '<-- channel plan, on change and every 0.5 s -- 127.0.0.1:15008 <-- rc_bridge.py
+```
+
+Why: on 2026-12-18 Jon's 6-inch copter went to RTL ("Radio Failsafe") at 32 m. Bench tests with the
+props off found the sticks pausing up to 1.4 s, always inside `rc_bridge.py`'s main loop, waiting
+on the controller's flash: the flight-log (`.tlog`) writes and `last_pos.py`'s `fsync` (every 3 s
+armed, 60 s idle), worse while the DVR writes too. Both now write on threads of their own, and the
+sticks no longer go out from that loop at all: `bin/rc_tx` (`build/rc_tx/rc_tx.c`) does only the
+stick path and never touches storage. `rc_bridge.py` still decides what the channels are made of
+(`RC_MAP`, trim, scale, reverse, the mode slot, button-held channels, the HDMI menu centring roll and
+pitch) and sends that as a plan; `rc_tx` keeps the last plan if the bridge stalls or restarts.
+`build/rc_tx/test_rc_tx.py` checks its overrides against `RcMapper.channels()` frame by frame.
+`RC_SENDER=python` puts the old path back. Status: `/var/run/solo-openipc-rctx.status`
+(`gap_max_ms` is the longest time between two overrides), log `rc_tx.log`.
+
+### Busy flash and the radio programs (`run_logged`, 2026-12-18)
+
+With the overrides leaving the controller every 10 ms, the radio still dropped them in bursts
+when the eMMC was busy (ext3 commits every 5 s, the DVR recording). `wfb_tx` is
+single-threaded and writes a stats line to its log every second; written straight to `/log`,
+that write could wait up to a second, `wfb_tx` read no stick packets meanwhile, then sent the
+backlog at once into its 8-packet queue (`UPLINK_TXQLEN`) and dropped most of it. `lib.sh`
+`run_logged` starts each wfb program with its output through a pipe to `cat`, so only `cat`
+waits on the flash; the pid file still names the wfb program. Bench with recording-like writes:
+5 drop seconds in 240 s before, none in 300 s after. Changing the `/log` mount (`commit=60`,
+`barrier=0`, `commit=1`) did not help.
+
 ### Why the DNAT trick
 
 The stock `stm32` daemon keeps owning `/dev/ttymxc1`, so the screen, buttons and calibration keep working. It sends each
@@ -91,9 +123,11 @@ ArduCopter modes for every button and trigger.
 bytes><u32 data2><u32 data3>` followed by back-to-back MAVLink v1 frames (max 1444 bytes). Without the header it logs
 "pkt: Got a bad mavlink packet in the LinkPacket" in `/log/3dr-stm32.log` and drops the datagram. The bridge adds it.
 
-Downlink datagrams are re-framed (frames may be split across datagrams). v1 frames pass through. The STM32 only accepts
-v1 (`0xFE`), so v2 frames are converted to v1 when the id is < 256 and in the stock pymavlink `ardupilotmega` dialect
-(166 messages; CRC re-computed, zero-trimmed payloads padded, extension fields dropped). Signed or unknown v2 frames are
+Downlink datagrams are re-framed (frames may be split across datagrams). v1 frames pass through. With screen firmware 4.1.0
+or newer (`/STM_VERSION`) v2 frames pass through too; the bridge reads its own v1 copy of the few messages it needs (armed,
+mode, acks), so it works the same with both. Older screen firmware only accepts
+v1 (`0xFE`), so for it v2 frames are converted to v1 when the id is < 256 and in the stock pymavlink `ardupilotmega` dialect
+(166 messages on Open Solo 4.0.0, 190 on 4.1.0; CRC re-computed, zero-trimmed payloads padded, extension fields dropped). Signed or unknown v2 frames are
 dropped and counted (`v2_drop`). `MAV_GCS_FWD="host:port"` also copies the raw downlink elsewhere. MAVLink the STM32 sends
 back (none seen so far) is passed up the uplink.
 

@@ -113,7 +113,7 @@
   <p class="hint">Vehicle disarmed, props off, away from metal. <b>Level</b>: on a flat surface, a second.
   <b>IMU</b>: place the vehicle on each of 6 sides when asked (level, left, right, nose down, nose up, back) and
   press "In place" each time, holding it still. <b>Compass</b>: pick the vehicle up and turn it slowly so each side
-  points down in turn, until every compass reaches 100 %; then reboot the autopilot. Also on the HDMI menu
+  points down in turn, until every compass reaches 100 %. After each calibration the autopilot restarts by itself (about 10 s). Also on the HDMI menu
   (Calibration page). Needs a connected vehicle: in Solo-NG mode the link is paused while this page is up.</p>
 </section>
 
@@ -134,6 +134,27 @@
   <div class="btns">
     <button id="btnSoloBtnSave">Save to Solo</button>
     <button class="sec" id="btnSoloBtnLoad">Read from Solo</button>
+  </div>
+</section>
+
+<section id="drone">
+  <h2>Solo Web Utility on the Solo</h2>
+  <p class="hint">Firmware updates, calibration, logs and the rest of the website run on the Solo. This controller carries that part
+  and can put it on the Solo it is paired with. The Solo has to be switched on and disarmed. A new Solo with 3DR's own software gets Open Solo 4.0.0 first.</p>
+  <div class="kv" id="droneKv"></div>
+  <p id="droneMsg" role="status"></p>
+  <div class="btns">
+    <button id="btnDroneInstall" disabled>Install</button>
+    <button class="sec" id="btnDroneRemove" disabled>Remove</button>
+    <button class="sec" id="btnDroneCheck">Check again</button>
+  </div>
+  <div id="newSolo" hidden>
+    <p>This Solo has <span id="newSoloOs"></span>, not Open Solo 4.0.0. The controller can put Open Solo 4.0.0 with Solo Web Utility on it
+    and new firmware on its Cube. It takes about 20 minutes. The Solo keeps its pairing; its other settings and the calibration start fresh.</p>
+    <div class="row"><label>Cube in the Solo<div class="hint">Black unless someone replaced it</div></label><select id="newSoloCube">
+      <option value="CubeSolo">Black (stock)</option><option value="CubeGreen">Green</option></select></div>
+    <p class="hint">Propellers off, battery charged, Solo close by. Don't switch off the Solo or the controller until it's done.</p>
+    <div class="btns"><button id="btnNewSolo">Put Open Solo 4 on this Solo</button></div>
   </div>
 </section>
 
@@ -203,6 +224,7 @@
   <div class="row"><label>Battery %<div class="hint">LiPo / Li-ion: from the pack voltage</div></label><select id="OSD_BATT_TYPE"><option value="auto">Flight controller</option><option value="lipo">LiPo</option><option value="liion">Li-ion</option></select></div>
   <div class="row"><label>Battery cells</label><select id="OSD_BATT_CELLS"><option value="0">Auto</option><option value="1">1S</option><option value="2">2S</option><option value="3">3S</option><option value="4">4S</option><option value="5">5S</option><option value="6">6S</option><option value="7">7S</option><option value="8">8S</option><option value="9">9S</option><option value="10">10S</option><option value="11">11S</option><option value="12">12S</option><option value="13">13S</option><option value="14">14S</option></select></div>
   <div class="row"><label>Text size</label><select id="OSD_TEXT_SIZE"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select></div>
+  <div class="row"><label>Wi-Fi link panel<div class="hint">Solo mode: signal, speed, retries and lost packets</div></label><select id="OSD_LINK"><option value="1">On</option><option value="0">Off</option></select></div>
   <div class="row"><label>Background</label><select id="OSD_BG"><option value="dark">Dark</option><option value="grey">Grey</option><option value="blue">Blue</option><option value="none">None</option></select></div>
   <div class="row osd-p"><label>Opacity<div class="hint" id="opValP"></div></label><input type="range" id="OSD_OPACITY" min="10" max="100" step="5" style="width:160px"></div>
   <div class="row osd-c"><label>Background opacity<div class="hint" id="opVal"></div></label><input type="range" id="OSD_BG_OPACITY" min="0" max="100" step="5" style="width:160px"></div>
@@ -279,7 +301,7 @@ const MODE_OPTS = `<option value="">—</option>` + COPTER_MODES.map(m => `<opti
   + [1,2,3,4,5,6].map(n => `<option value="slot${n}">Slot ${n} (ch5)</option>`).join("") + AUX_OPTS;
 const PLANE_MODE_OPTS = `<option value="">—</option>` + PLANE_MODES.map(m => `<option value="${m}">${m.replace(/_/g," ")}</option>`).join("")
   + [1,2,3,4,5,6].map(n => `<option value="slot${n}">Slot ${n} (ch5)</option>`).join("") + AUX_OPTS;
-const OSD_KEYS = ["OSD","OSD_STYLE","OSD_UNITS","OSD_DIST_UNIT","OSD_SPEED_UNIT","OSD_BATT_TYPE","OSD_BATT_CELLS","OSD_TEXT_SIZE","OSD_BG","OSD_OPACITY","OSD_BG_OPACITY"];
+const OSD_KEYS = ["OSD","OSD_LINK","OSD_STYLE","OSD_UNITS","OSD_DIST_UNIT","OSD_SPEED_UNIT","OSD_BATT_TYPE","OSD_BATT_CELLS","OSD_TEXT_SIZE","OSD_BG","OSD_OPACITY","OSD_BG_OPACITY"];
 const OSD_BG_RGB = {dark:"18,20,26", grey:"62,66,74", blue:"16,34,70"};
 // panel colour as hdmi_osd shows it: its panel fill (14,18,26 @ 175) over the shade OSD_BG picks
 const OSD_PANEL_RGB = {dark:"31,37,48", grey:"47,53,64", blue:"25,39,66"};
@@ -490,7 +512,7 @@ async function calRefresh() {
   let c;
   try { c = await api("/api/calib"); } catch (e) { return; }
   const st = {idle:"ready", starting:"starting", side:"side " + c.step + " of 6", sampling:"measuring",
-              running:"running", done:"done", failed:"failed"}[c.state] || c.state;
+              running:"running", restarting:"restarting", done:"done", failed:"failed"}[c.state] || c.state;
   const rows = [["Vehicle", c.present ? (c.armed ? "<span class=badc>armed</span>" : "<span class=ok>connected, disarmed</span>")
                                       : "<span class=warnc>" + (c.error || "not heard") + "</span>"],
                 ["Calibration", (c.kind ? c.kind + ": " : "") + st]]
@@ -500,7 +522,7 @@ async function calRefresh() {
   $("calMsg").textContent = c.msg || "";
   $("calMsg").className = {done:"ok", failed:"badc", side:"warnc"}[c.state] || "";
   $("calStart").style.display = c.busy ? "none" : "";
-  $("calRun").style.display = c.busy ? "" : "none";
+  $("calRun").style.display = c.busy && c.state !== "restarting" ? "" : "none";
   $("calNext").style.display = c.state === "side" ? "" : "none";
   document.querySelectorAll("#calStart button").forEach(b => b.disabled = !c.present || c.armed);
 }
@@ -589,7 +611,48 @@ async function soloBtnLoad() {
   try { soloBtnShow(await api("/api/solo_buttons")); } catch (e) { $("soloBtnNote").textContent = e.message; }
 }
 
+// The drone package (bin/drone_pkg.py). Reading the version on the Solo takes a second or two over SSH.
+let droneTimer = 0;
+async function droneLoad() {
+  clearTimeout(droneTimer);
+  const msg = $("droneMsg"), ins = $("btnDroneInstall"), rem = $("btnDroneRemove"), chk = $("btnDroneCheck");
+  let r; chk.disabled = true;
+  try { r = await api("/api/drone"); }
+  catch (e) { msg.className = "badc"; msg.textContent = e.message; chk.disabled = false; return; }
+  const job = r.job || {}, has = r.package || r.utility, same = r.package && r.package === r.included;
+  const kv = $("droneKv"); kv.textContent = "";
+  [["On the Solo", !r.reached ? "not read" : r.package || (r.utility ? r.utility + " (installed another way)" : "not installed")],
+   ["On this controller", r.included || "not included"]].forEach(([a, b]) => [a, b].forEach(t => {
+    const d = document.createElement("div"); d.textContent = t; kv.append(d); }));
+  ins.textContent = !has ? "Install" : same ? "Install again" : "Update";
+  ins.className = same ? "sec" : "";
+  ins.disabled = job.busy || !r.reached || !r.included;
+  rem.disabled = job.busy || !r.reached || !has;
+  chk.disabled = !!job.busy;
+  const stock = r.reached && r.os && !(parseInt(r.os, 10) >= 4) && !job.busy;
+  $("newSolo").hidden = !stock; $("newSoloOs").textContent = "version " + (r.os || "?");
+  $("btnNewSolo").disabled = !r.opensolo;
+  ins.hidden = rem.hidden = stock;
+  msg.className = job.busy ? "warnc" : r.error || job.ok === false ? "badc" : "ok";
+  msg.textContent = job.busy ? job.text + "…" : r.error || job.text || (stock ? r.opensolo ? "Open Solo has to go on this Solo first" : "Needs Open Solo 4.0.0 first, and its files are not on this controller" : same ? "Up to date" : "");
+  if (job.busy) droneTimer = setTimeout(droneLoad, 2000);
+}
+async function droneDo(action) {
+  const q = action === "opensolo" ? "Replace the software on this Solo with Open Solo 4.0.0 and update its Cube? Propellers off, battery charged. Don't switch off the Solo or the controller for about 20 minutes. You have to calibrate afterwards."
+    : action === "remove" ? "Take Solo Web Utility off the Solo? Firmware updates, calibration and logs in the browser need it. Its password and saved data are kept on the Solo in a backup folder."
+    : "Put this version on the Solo? Keep the Solo switched on, disarmed and close by until it's done. The website is away for a minute.";
+  if (!confirm(q)) return;
+  $("btnDroneInstall").disabled = $("btnDroneRemove").disabled = true;
+  try { await api("/api/drone", {method:"POST", body: JSON.stringify({action: action, cube: $("newSoloCube").value})}); } catch (e) { toast(e.message, 6000); }
+  droneLoad();
+}
+
 document.addEventListener("DOMContentLoaded", () => {
+  droneLoad();
+  $("btnDroneCheck").onclick = droneLoad;
+  $("btnDroneInstall").onclick = () => droneDo("install");
+  $("btnDroneRemove").onclick = () => droneDo("remove");
+  $("btnNewSolo").onclick = () => droneDo("opensolo");
   fill(); load(); refresh(); setInterval(refresh, 2000);
   calRefresh(); setInterval(calRefresh, 1500);
   document.querySelectorAll("[data-cal]").forEach(b => b.onclick = async () => {

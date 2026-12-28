@@ -16,16 +16,26 @@
 #                        owner chose it in the setup program just now)
 #     --no-splash        keep the stock 3DR boot pictures on HDMI. By default the Solo-NG
 #                        picture replaces them (install-boot-splash.sh; uninstall.sh undoes it)
+#     --no-screen-fw     keep the controller screen's firmware. By default the Solo-NG build
+#                        (4.0.0-ng4: full-screen messages, vehicle voltage, NG + version on the waiting screen) is
+#                        queued and flashed at the next start (uninstall.sh puts stock back)
 
 #
 # What it changes:
 #   /opt/solo-openipc/      all programs (an earlier version is backed up first to
 #                           /log/solo-openipc-backup/; its settings and keys are kept)
+#   /log/solo-openipc/solo-os/   the files that put Open Solo on a new Solo, if this package has them
 #   /etc/rc.local           one line that starts boot.sh    (backup *.solo-openipc.bak)
 #   /etc/hostapd.conf       only if the Wi-Fi card needs it (wifi-card.sh, backup *.bak-solo-ng);
 #                           checked again at every start, so the card can be swapped later
 #   /usr/bin/psplash, /3dr.fb.gz   Solo-NG boot picture (stock ones kept as *.bak)
-#   /etc/inittab            only undoes an older "ground station" install (backup too)
+#   /firmware/artoo_4.0.0-ng4.bin  screen firmware (artoo_4.1.0-ng1.bin on Open Solo 4.1.0+), flashed by the stock updater at the next
+#                           start (about a minute: keep the controller powered)
+#   /etc/init.d/hdmi-osd    Solo Web Utility's own HDMI overlay no longer starts, this package draws
+#   and its rc?.d links     it (old-overlay.sh; its look settings are copied at the first install)
+#   /etc/inittab            Open Solo 4.0.0 only (4.1.0 has it itself; the HDMI line is never changed):
+#                           stm32 and telem_ctrl start with small thread stacks (saves 52 MB of
+#                           memory); undoes an older "ground station" install (backup too)
 # The controller still boots as a normal Solo controller. Hold A + B for 3 s to switch.
 # Undo: sh /opt/solo-openipc/uninstall.sh. Nothing takes effect before a reboot.
 #
@@ -34,7 +44,7 @@
 R=${SOLO_NG_ROOT:-}
 BASE=$R/opt/solo-openipc
 HERE=$(cd "$(dirname "$0")" && pwd)
-CHECK=0; CONF=; GSKEY=; DRONEKEY=; SPLASH=1; VEH=; SETVEH=0
+CHECK=0; CONF=; GSKEY=; DRONEKEY=; SPLASH=1; VEH=; SETVEH=0; SCREENFW=1
 
 die() { echo "STOP: $*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
@@ -45,6 +55,7 @@ while [ $# -gt 0 ]; do
     --drone-key) DRONEKEY=$2; shift ;;
     --splash) SPLASH=1 ;;       # the default; kept for older scripts
     --no-splash) SPLASH=0 ;;
+    --no-screen-fw) SCREENFW=0 ;;
     --vehicle) VEH=$2; shift
         case "$VEH" in solo|camera|ask) ;; *) die "--vehicle solo, camera or ask" ;; esac ;;
     --set-vehicle) SETVEH=1 ;;
@@ -56,8 +67,10 @@ done
 # ------------------------------------------------------------------ checks
 echo "Solo-NG package $(cat "$HERE/VERSION")"
 [ "$(id -u)" = 0 ] || die "run it as root"
-[ "$(sed -n 1p $R/VERSION 2>/dev/null)" = 4.0.0 ] || \
-    die "this needs Open Solo 4.0.0, found '$(sed -n 1p $R/VERSION 2>/dev/null)' (setup-controller.ps1 on the PC installs it)"
+OSV=$(sed -n 1p $R/VERSION 2>/dev/null)
+# Open Solo 4.0.0 or later (4.1.0 adds MAVLink2); compare the numbers, never refuse a newer one
+echo "$OSV" | awk -F. '{ exit !($1 ~ /^[0-9]+$/ && $1 >= 4) }' || \
+    die "this needs Open Solo 4.0.0 or later, found '$(sed -n 1p $R/VERSION 2>/dev/null)' (setup-controller.ps1 on the PC installs it)"
 grep -q controller $R/VERSION || die "this is not a controller (the Solo has its own installer)"
 KERNEL=$(uname -r)
 case "$KERNEL" in 3.10.17-rt12*) ;; *) die "kernel $KERNEL is not the Open Solo 4.0.0 one" ;; esac
@@ -85,6 +98,12 @@ if iw phy phy0 info 2>/dev/null | grep -q 'MHz \[161\]'; then CARD=5ghz; else CA
 [ -s $BASE/keys/gs.key ] || [ -n "$GSKEY" ] || [ -n "$VEH" ] || \
     echo "note: no radio key yet: WFB-NG needs --gs-key, or make a pair on the settings page"
 [ -d $BASE ] && echo "found an earlier version: $(cat $BASE/VERSION 2>/dev/null || echo unknown)"
+SCREEN_NOW=$(cat $R/STM_VERSION 2>/dev/null)
+# Open Solo 4.1.0+ (MAVLink2 controller) gets the ng additions on the 4.1.0 firmware; ng4 would undo MAVLink2
+case "$OSV" in 4.0.*) NGFW=4.0.0-ng4 NGMD5=c05f37f66eb658d9f760598eae4eea5e ;;
+               *)     NGFW=4.1.0-ng1 NGMD5=16a0e0261934f9c028aafa4d2cb20515 ;; esac
+[ $SCREENFW = 1 ] && [ "$SCREEN_NOW" != $NGFW ] && \
+    echo "screen firmware: ${SCREEN_NOW:-unknown} now, $NGFW will be flashed at the next start"
 [ $CHECK = 1 ] && { echo "checks OK, nothing changed"; exit 0; }
 
 # ------------------------------------------------------------------ install
@@ -129,6 +148,12 @@ while n == 7669206: n = random.SystemRandom().randint(1, 16777215)
 print(n)') || die "no link ID"
     set_new LINK_ID $LID
     echo "link ID: $LID (made for this controller)"
+    # The look of Solo Web Utility's overlay, if this controller has it.
+    for kv in $(SOLO_NG_ROOT=$R sh $BASE/old-overlay.sh settings); do
+        grep -q "^${kv%%=*}=" $BASE/etc/openipc.conf.new || echo "$kv" >> $BASE/etc/openipc.conf.new
+        set_new ${kv%%=*} ${kv#*=}
+        echo "from the old overlay: $kv"
+    done
 fi
 # 2026-12-14: stick rate default 50 -> 100 Hz (Jon). 50 was the old default and maximum.
 grep -q '^RC_RATE_HZ=50\([^0-9]\|$\)' $BASE/etc/openipc.conf.new && set_new RC_RATE_HZ 100
@@ -165,10 +190,43 @@ SOLO_NG_ROOT=$R sh $BASE/install-boot-default.sh >/tmp/solo-ng-boot.txt 2>&1 || 
 grep -q '# solo-openipc$' $R/etc/rc.local || die "the rc.local line is missing"
 rm -f /tmp/solo-ng-boot.txt
 if [ $SPLASH = 1 ]; then SOLO_NG_ROOT=$R sh $BASE/install-boot-splash.sh >/dev/null || die "boot picture not installed"; fi
+# Controller screen firmware (Jon, 2026-12-18: part of the installation). Queued for the stock
+# boot-time updater (/etc/rcS.d/S60updateArtoo.sh), which flashes it at the next start when it
+# differs from the running one; the stick calibration page is kept. Only replaces a queued
+# stock or Solo-NG build, never another firmware someone queued.
+if [ $SCREENFW = 1 ] && [ "$SCREEN_NOW" != $NGFW ]; then
+    FW=$BASE/firmware/artoo_$NGFW.bin
+    echo "$NGMD5  $FW" | md5sum -c - >/dev/null 2>&1 || die "screen firmware damaged (everything else is installed)"
+    if [ ! -d $R/firmware ]; then
+        echo "note: no /firmware: screen firmware not queued"
+    else
+        q=$(ls $R/firmware/artoo_*.bin 2>/dev/null)
+        for f in $q; do
+            case "$(md5sum < $f | cut -d' ' -f1)" in
+            076f39e948b9e67ce8ad4df2229082e7|c05f37f66eb658d9f760598eae4eea5e|708195f4080d0dad92865857119c89a9|7003e616270369e8fccf82555833e0aa|1ee55ff7a0fd8d81c54d43d7be316ffb|cd1072df48e08516a4d6001de05e127b|16a0e0261934f9c028aafa4d2cb20515) rm -f $f ;;
+            esac
+        done
+        if ls $R/firmware/artoo_*.bin >/dev/null 2>&1; then
+            echo "note: another screen firmware is queued ($(ls $R/firmware/artoo_*.bin)): $NGFW not queued"
+        else
+            cp $FW $R/firmware/artoo_$NGFW.bin.tmp && mv $R/firmware/artoo_$NGFW.bin.tmp $R/firmware/artoo_$NGFW.bin || \
+                die "screen firmware not queued (everything else is installed)"
+            echo "screen firmware $NGFW queued: flashed at the next start (keep the controller powered)"
+        fi
+    fi
+fi
 
 # ------------------------------------------------------------------ verify
 (cd "$HERE" && grep -v 'files/etc/openipc.conf$' MANIFEST.md5 | grep ' files/' | sed 's| files/| |') > /tmp/solo-ng-verify.md5
 (cd $BASE && md5sum -c /tmp/solo-ng-verify.md5) | grep -v ': OK$' && die "installed files differ from the package"
 rm -f /tmp/solo-ng-verify.md5
+SOLO_NG_ROOT=$R sh $BASE/old-overlay.sh take-over || die "the old HDMI overlay is still set to start"
+if [ -d "$HERE/solo-os" ]; then
+    S=$R/log/solo-openipc/solo-os
+    mkdir -p $R/log/solo-openipc && rm -rf $S.new && cp -R "$HERE/solo-os" $S.new && \
+        (cd $S.new && md5sum -c MANIFEST.md5 >/dev/null 2>&1) && rm -rf $S && mv $S.new $S || \
+        { rm -rf $S.new; die "the Open Solo files for a new Solo were not copied (everything else is installed)"; }
+    echo "for a new Solo: $(cat $S/VERSION)"
+fi
 sync
 echo "installed $(cat $BASE/VERSION). Reboot the controller to use it."

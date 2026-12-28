@@ -1,6 +1,7 @@
 # Phase 6: phone settings page
 
-A small web page served by the controller: `http://10.1.1.1/`, opened from a phone joined to the controller's
+A small web page served by the controller: `http://10.1.1.1/controller` (port 8080; `http://10.1.1.1/` itself opens Solo Web Utility,
+`web-front.md`), opened from a phone joined to the controller's
 SoloLink Wi-Fi (`SoloLink_XXXXXX`, WPA2).
 
 Most of these settings, plus the camera's settings and ArduPilot parameters, can also be changed in Solo-NG mode

@@ -21,7 +21,14 @@ Calibration, Last position, Status. Differences from Solo-NG: the sticks are not
 disarmed-only), and A / B / Pause also reach the stock software. Logs: `/log/solo-openipc/stock_menu.log`,
 `osd-stock.log`, `menu-stock.log`. `OSD=0` / `MENU=0` in `openipc.conf` turn either off.
 
-A / B in stock mode (Controller page here, and "Solo A / B buttons" on the phone page): the Solo itself acts
+Solo Web Utility on the Solo (1.3 and later) has its own, smaller menu on the same button. From the version with `controller_has_menu` (osd_menu.py) it asks
+the controller first (UDP 14674, "menu?" -> "menu own") and leaves the button to this menu. An older one draws its own: when its page arrives (UDP 14591 from the Solo), this menu closes and
+leaves Preset 1 to the Utility until the Solo disconnects, so two menus never follow the stick together for more than a moment. Worked on `SoloLink_XXXXXX` on 2026-12-16.
+
+Controller buttons page (Jon, 2026-12-16): A / B click, short hold and long hold, and which button opens this menu (takes effect at once).
+Fly, Pause and Home are fixed by the Solo. Tests: `scripts/host/test-stock-menu.py`.
+
+A / B in stock mode (Controller buttons page here, and "Solo A / B buttons" on the phone page): the Solo itself acts
 on them. Click = shotmanager's setting (app port TCP 5507, as the Solo app sets it); short hold (2 s, on
 release) and long hold (3 s) = Open Solo's `[extFunctions]` in the Solo's `/usr/bin/extSettings.conf`,
 read and rewritten over SSH with the stock Solo root login (Jon's choice, 2026-12-14; nothing installed on
@@ -69,9 +76,9 @@ phone page's Save; the menu closes with it.
 |---|---|---|
 | Ground station | link channel (5 GHz), uplink MCS, uplink FEC k / n, video link (VIDEO_FEC: Adaptive FEC, Adaptive link (alink) or a fixed FEC k/n, applies at once, docs/video-fec.md), stick rate (RC_RATE_HZ, 20-100 Hz, default 100); bandwidth, link ID and video signal read-only. A new channel is set on the camera first (over the tunnel, `wireless.channel`), then in `openipc.conf` (CAMERA_CHANNEL) and the controller's radio restarts on it (`settings-mode.sh relink`). If the camera doesn't answer, nothing changes and a second Save changes the controller only. MCS / FEC restart the uplink radio (`settings-mode.sh radio`), stick rate restarts the bridge. All refused while armed (Jon, 2026-12-14) | Save |
 | Camera (air side) | the OpenIPC camera's resolution, frame rate, bitrate, keyframes, mirror / flip, TX power and MCS, read and written over the IP tunnel (`camera-settings.md`) | Save to camera |
-| OSD look | units, distance / speed unit, text size, panel colour, opacity | at once (hdmi_osd re-reads `openipc.conf` within 1 s) |
+| OSD look | units, distance / speed unit, text size, panel colour, opacity, messages bar, Wi-Fi link panel (Solo mode: signal, speed, retries, lost packets to the Solo) | at once (hdmi_osd re-reads `openipc.conf` within 1 s) |
 | Flight mode buttons | A, B, Pause, Home x click / short hold / long hold: an ArduCopter mode (not Land) or a mode slot. Fly is fixed: click Loiter, hold arm / take off / land (Jon, 2026-12-08) | Save restarts the bridge |
-| Controller | vehicle at power-on, screen sleep, record when armed, menu button (Preset 1, Preset 2 or Camera long hold); Use Browser Setup (video pauses, the SoloLink Wi-Fi comes back for http://10.1.1.1/) | vehicle: next power-on |
+| Controller | vehicle at power-on, screen sleep, record when armed, menu button (Preset 1, Preset 2 or Camera long hold); Use Browser Setup (video pauses, the SoloLink Wi-Fi comes back for http://10.1.1.1/controller) | vehicle: next power-on |
 | ArduPilot parameters | common parameters with friendly units and steps (RTL altitude and speed, loiter speed, climb / descent rate, lean angle, fence, link-loss action, `RC_OVERRIDE_TIME`, battery failsafe), and **All parameters**: the whole table by prefix (`ATC`, `BATT`, ...) | Save to vehicle |
 | Calibration | ArduPilot level, IMU (6 sides) and compass calibration, reboot autopilot (`calibration.md`) | on the vehicle |
 | Last position | last known GPS position of the drone, read-only (docs/last-position.md) | |

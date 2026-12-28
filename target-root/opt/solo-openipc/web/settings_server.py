@@ -39,6 +39,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "bin"))
 import camera_fw       # which firmware belongs on which camera
 import solo_holds      # stock mode: the Solo's A / B click and hold settings
 import camera as cam   # the cameras this controller knows (each on its own link ID)
+import drone_pkg       # the part of Solo Web Utility that runs on the Solo
 import last_pos        # the vehicle's last known GPS position (finding a lost drone)
 RC_STATUS = "/var/run/solo-openipc-rc.status"
 SETTINGS_FLAG = "/var/run/solo-openipc-settings"
@@ -56,6 +57,7 @@ VEHICLES = ["solo", "camera", "ask"]
 VIDEO_FECS = ["auto", "alink", "8/9", "8/10", "8/12", "8/14", "8/16"]
 FEC_STATUS = "/var/run/solo-openipc-fec"
 PORT = 8080
+WEB_FRONT = "/opt/solo-openipc/bin/web_front"
 
 # Channels the page accepts (the camera uses 5 GHz: the WLE200NX).
 CHANNELS = [str(c) for c in range(1, 14)] + ["36", "40", "44", "48", "149", "153", "157",
@@ -96,6 +98,8 @@ OSD_CHOICES = {
     "OSD_DIST_UNIT": ["", "m", "ft"],
     "OSD_SPEED_UNIT": ["", "kmh", "ms", "mph", "kn"],
     "OSD_BATT_TYPE": ["auto", "lipo", "liion"],
+    "OSD_MESSAGES": ["1", "0"],
+    "OSD_LINK": ["1", "0"],
     "OSD_BATT_CELLS": [str(i) for i in range(15)],
     "OSD_TEXT_SIZE": ["s", "m", "l"],
     "OSD_BG": ["none", "dark", "grey", "blue"],
@@ -692,7 +696,7 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
         if not self.allowed():
             return
         path = self.path.split("?", 1)[0]
-        if path in ("/", "/index.html"):
+        if path in ("/", "/index.html", "/controller"):
             page = open(os.path.join(HERE, "index.html"), "rb").read()
             self.reply(200, page, "text/html; charset=utf-8")
         elif path == "/api/status":
@@ -715,6 +719,9 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
                 self.reply(200, {"values": vals, "error": err,
                                  "options": [[v, n] for v, n in solo_holds.SOLO_BTN_OPTS],
                                  "hold_options": [[v, n] for v, n in solo_holds.SOLO_HOLD_OPTS]})
+        elif path == "/api/drone":
+            if self.pin_ok():
+                self.reply(200, drone_pkg.status())
         elif path == "/api/dvr":
             if self.pin_ok():
                 self.reply(200, dvr_list())
@@ -940,6 +947,18 @@ class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
                     raise Bad("not saved: %s" % e)
                 log("Solo buttons saved: %s" % ", ".join(sorted(d)))
                 self.reply(200, {"ok": True, "values": vals, "error": err})
+            elif path == "/api/drone":
+                # on its own (bin/drone_pkg.py): it checks the Solo, works and reports in GET /api/drone
+                d = json.loads(self.body() or "{}")
+                act = choice(d.get("action"), ("install", "remove", "opensolo"), "action")
+                more = [choice(d.get("cube"), drone_pkg.CUBES, "cube")] if act == "opensolo" else []
+                if drone_pkg.state().get("busy"):
+                    self.reply(409, {"error": "already running"})
+                    return
+                drone_pkg.tell(act, drone_pkg.STARTING)
+                run_bg(["python", BASE + "/bin/drone_pkg.py", act] + more)
+                log("drone package: %s" % act)
+                self.reply(200, {"ok": True})
             elif path == "/api/apply":
                 # restart the bridge with the saved RC / screen settings
                 if vehicle_armed():
@@ -1059,11 +1078,12 @@ class Server(SocketServer.ThreadingMixIn, BaseHTTPServer.HTTPServer):
 
 
 def main():
-    # Port 80 so the page is just http://10.1.1.1/ (nothing else on the controller
-    # uses it); SETTINGS_PORT (8080) too, for old bookmarks. Port 80 is optional.
+    # SETTINGS_PORT (8080). Port 80 belongs to bin/web_front (Solo Web Utility; it sends
+    # /controller, and everything in OpenIPC mode, here). Without it: port 80 too.
     import threading
     ports = []
-    for p in (80, int(read_conf().get("SETTINGS_PORT", PORT))):
+    front = read_conf().get("WEB_FRONT", "0") == "1" and os.access(WEB_FRONT, os.X_OK)
+    for p in (() if front else (80,)) + (int(read_conf().get("SETTINGS_PORT", PORT)),):
         if p in ports:
             continue
         try:

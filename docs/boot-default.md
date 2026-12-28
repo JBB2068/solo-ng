@@ -15,9 +15,32 @@ All edits are in the rw overlay (`/mnt/rootfs.rw`); a factory reset or a clean i
 | File | Change | Backup |
 |---|---|---|
 | `/etc/rc.local` | one line before `exit 0`: `[ -x /opt/solo-openipc/boot.sh ] && /opt/solo-openipc/boot.sh \|\| true  # solo-openipc` | `/etc/rc.local.solo-openipc.bak` |
-| `/etc/inittab` | only re-enables entries an older install commented out (prefix `#solo-openipc# `) | `/etc/inittab.solo-openipc.bak` |
+| `/etc/inittab` | on Open Solo 4.0.0 only: `stm32` and `telem_ctrl` start with 512 KB thread stacks (they use far less memory). The `HDMI` line is never changed. Re-enables entries an older install commented out (prefix `#solo-openipc# `) | `/etc/inittab.solo-openipc.bak` |
 
 `boot.sh` logs to `/log/solo-openipc/boot.log`. To skip it for one boot: `touch /opt/solo-openipc/etc/no-boot`.
+
+## After an Open Solo update
+
+`sololink_config --update-apply` deletes `/etc/inittab` from the settings partition, and with it these lines. `boot.sh`
+calls `install-boot-default.sh --repair` at every start. Usually it finds nothing to do and does not even open the file for
+writing. Only when a line is exactly Open Solo 4.0.0's stock one again does it replace it, and only with exactly this (the
+rest of the file stays byte for byte):
+
+```
+-RCTX:345:respawn:stm32
++RCTX:345:respawn:/bin/sh -c 'ulimit -s 512; exec stm32'
+-TLM:4:respawn:telem_ctrl
++TLM:4:respawn:/bin/sh -c 'ulimit -s 512; exec telem_ctrl'
+```
+
+Then it tells init to read the file, so the programs start right in that same boot, and `boot.log` says `inittab: memory
+settings of RCTX TLM were gone (...): put back`. A line changed by hand or commented out is left alone.
+
+Open Solo 4.1.0 (the build of 2026-12-21) has both lines itself, and `HDMI:4:respawn:/bin/sh -c 'export MALLOC_ARENA_MAX=1;
+exec hdmiout'`. Then the install, `--repair` and `--undo` write nothing to `/etc/inittab`, and `--check` says "built into this
+Open Solo" for all three. Solo-NG never adds or changes an `HDMI` line (an older Solo-NG added one on 4.0.0; `--undo` takes
+that back to `HDMI:4:respawn:hdmiout`). Note: if `/etc/rc.local` is reset as well, `boot.sh` does not run and nothing is put
+back; installing the package again puts the line back.
 
 ## Idle power-off
 
@@ -34,5 +57,5 @@ sh /opt/solo-openipc/install-boot-default.sh --undo
 reboot
 ```
 
-`--undo` removes the rc.local line (and any old `#solo-openipc# ` prefixes); the `.solo-openipc.bak` copies stay.
+`--undo` removes the rc.local line (and any old `#solo-openipc# ` prefixes) and turns each of our inittab lines back into exactly the 4.0.0 line it replaced, unless the installed Open Solo has our line itself. So `/etc/inittab` is the same byte for byte as before the install (tested on 4.0.0 and 4.1.0 files). The `.solo-openipc.bak` copies stay.
 `--check` shows what is in effect.

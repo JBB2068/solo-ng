@@ -6,6 +6,8 @@
 # stock updater screens. The stm32 daemon forwards UDP 5019 as-is:
 #   "\x03" + text   show the page (title line, then body lines, '\n' separated)
 #   "\x04"          clear it (back to the normal screen)
+#   "\x05" + text   small tag in the bottom right of the "waiting for Solo" screen
+#                   (4.0.0-ng4 or later; boot.sh sends "NG v<RELEASE> <build date>"; at most 23 characters)
 # In the title, text before '|' is green. A body line starting with '{' is green,
 # '}' orange, '~' gray; otherwise white. At most 8 body lines, 255 bytes in all,
 # about 36 characters a line. The firmware drops the page if it is not re-sent
@@ -16,6 +18,7 @@
 #
 #   screen_page.py "Title|green" "line 1" "{green line" ...   show once
 #   screen_page.py --clear
+#   screen_page.py --tag "NG v2.0.0 20261219"
 
 import socket
 import sys
@@ -54,6 +57,12 @@ class Page(object):
         except socket.error:
             pass
 
+    def tag(self, text):
+        try:
+            self.udp.sendto("\x05" + text.replace("\n", " ")[:23], self.addr)
+        except socket.error:
+            pass
+
     def clear(self):
         try:
             self.udp.sendto("\x04", self.addr)
@@ -64,6 +73,8 @@ class Page(object):
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--clear":
         Page().clear()
+    elif len(sys.argv) > 2 and sys.argv[1] == "--tag":
+        Page().tag(sys.argv[2])
     elif len(sys.argv) > 1:
         Page().show(sys.argv[1], sys.argv[2:])
     else:

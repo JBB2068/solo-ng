@@ -1,0 +1,97 @@
+diff -ru a/src/hostprotocol.cpp b/src/hostprotocol.cpp
+--- a/src/hostprotocol.cpp	2026-12-19 08:24:58.989072847 -0600
++++ b/src/hostprotocol.cpp	2026-12-19 08:24:59.109557060 -0600
+@@ -454,6 +454,11 @@
+             Ui::instance.updater.clearHostText();
+             Ui::instance.pendEvent(Event::HostTextChanged);
+             break;
++
++        case 5: // Solo-NG: tag on the "waiting for Solo" screen, text follows
++            Ui::setIdleTag(&bytes[1], len - 1);
++            Ui::instance.pendEvent(Event::IdleTagChanged);
++            break;
+         }
+     }
+ }
+diff -ru a/src/ui.cpp b/src/ui.cpp
+--- a/src/ui.cpp	2026-12-19 08:24:58.990252048 -0600
++++ b/src/ui.cpp	2026-12-19 08:24:59.109211060 -0600
+@@ -314,6 +314,12 @@
+         }
+         break;
+ 
++    case Event::IdleTagChanged:
++        if (currentState == WaitForSolo && pendingState == WaitForSolo) {
++            drawIdleTag();
++        }
++        break;
++
+     case Event::GimbalInput:
+         if (canTransition(currentState, Gimbal)) {
+             pendingState = Gimbal;
+@@ -699,6 +705,36 @@
+     uint16_t color_fg = UiColor::Green;
+     uint16_t color_bg = UiColor::Black;
+     Ui::writePrimaryMsg("waiting ", "for Solo", HelveticaNeueLTProLightLargeWhiteOnBlack, &color_fg, &color_bg);
++    drawIdleTag();
++}
++
++/*
++ * Solo-NG: a small tag in the bottom right corner of the stock "waiting for Solo"
++ * screen. "NG" until the host sends its own (updater msg 5, the Solo-NG version).
++ */
++char Ui::idleTag[Ui::MaxIdleTagLen + 1] = "NG";
++
++void Ui::setIdleTag(const uint8_t *bytes, unsigned len)
++{
++    unsigned n = 0;
++    for (unsigned i = 0; i < len && n < MaxIdleTagLen && bytes[i] != '\0'; i++) {
++        char c = static_cast<char>(bytes[i]);
++        idleTag[n++] = (c >= ' ' && c <= '~') ? c : ' ';
++    }
++    idleTag[n] = '\0';
++}
++
++void Ui::drawIdleTag()
++{
++    const Gfx::FontAsset & f = HelveticaNeueLTProRoman;
++    const unsigned areaW = 220;
++    uint16_t y = Gfx::HEIGHT - f.height() - 6;
++    Gfx::fillRect(Gfx::Rect(Gfx::WIDTH - areaW, y, areaW, f.height()), 0x0000);
++    unsigned w = Gfx::stringWidth(idleTag, f);
++    if (w > areaW - 10) {
++        return;
++    }
++    Gfx::write(Gfx::WIDTH - w - 10, y, idleTag, f);
+ }
+ 
+ void Ui::drawLockout()
+diff -ru a/src/ui.h b/src/ui.h
+--- a/src/ui.h	2026-12-19 08:24:58.961408145 -0600
++++ b/src/ui.h	2026-12-19 08:24:59.109365960 -0600
+@@ -121,6 +121,14 @@
+     }
+ 
+     void drawWaitingForSolo();
++
++public:
++    // Solo-NG: small tag on the waiting screen (HostProtocol updater msg 5)
++    static const unsigned MaxIdleTagLen = 23;
++    static void setIdleTag(const uint8_t *bytes, unsigned len);
++private:
++    static char idleTag[MaxIdleTagLen + 1];
++    void drawIdleTag();
+     void drawLockout();
+ 
+     State determineState();
+diff -ru a/src/ui_events.h b/src/ui_events.h
+--- a/src/ui_events.h	2026-12-19 08:24:58.990380648 -0600
++++ b/src/ui_events.h	2026-12-19 08:24:59.109457760 -0600
+@@ -35,6 +35,7 @@
+     AlertRecovery,
+     GimbalConnChanged,
+     HostTextChanged,    // Solo-NG: host text page set or cleared (UiUpdater)
++    IdleTagChanged,     // Solo-NG: tag on the waiting screen set by the host (Ui::setIdleTag)
+     NonAlertEnd,
+ 
+     // alerts

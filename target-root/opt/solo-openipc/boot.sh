@@ -36,6 +36,14 @@ if [ -e $BASE/etc/no-boot ]; then
     exit 0
 fi
 
+# An Open Solo update (sololink_config --update-apply) deletes /etc/inittab, and with it the lines
+# that keep stm32 and telem_ctrl small (Open Solo 4.0.0; 4.1.0 has them itself, and the HDMI line is never
+# touched). Usually there is nothing to do and nothing is written. Before anything else that needs memory.
+[ -r $BASE/install-boot-default.sh ] && sh $BASE/install-boot-default.sh --repair
+
+# Solo Web Utility's overlay installed again since? Two must not run (it would start later, in rc 4).
+sh $BASE/old-overlay.sh take-over
+
 # Settings server, restarted if it dies.
 if [ -r $BASE/web/settings_server.py ]; then
     touch /var/run/solo-openipc-web.run
@@ -46,6 +54,18 @@ if [ -r $BASE/web/settings_server.py ]; then
         done
     ) &
     echo "settings server loop pid $!"
+fi
+
+# http://10.1.1.1/ = Solo Web Utility on the Solo (the settings server then leaves port 80 alone).
+if [ "${WEB_FRONT:-0}" = 1 ] && [ -x $BASE/bin/web_front ]; then
+    touch /var/run/solo-openipc-front.run
+    (
+        while [ -e /var/run/solo-openipc-front.run ]; do
+            $BASE/bin/web_front >>$LOG_DIR/web_front.log 2>&1
+            sleep 2
+        done
+    ) &
+    echo "web front loop pid $!"
 fi
 
 # Another Wi-Fi card than last time? Make the SoloLink settings fit it (changes
@@ -73,6 +93,18 @@ touch /var/run/solo-openipc-watch.run
     done
 ) &
 echo "stock mode; switch watcher loop pid $!"
+
+# Small "NG v<release> <build date>" (e.g. NG v2.0.0 20261219) on the controller screen's
+# "waiting for Solo" page (screen firmware 4.0.0-ng4 or later keeps it until power-off).
+# RELEASE is the Solo-NG version number, VERSION the build (date-commit). stm32 starts after
+# rc.local, so send it a few times.
+case "$(cat /STM_VERSION 2>/dev/null)" in
+*-ng*)
+    TAG="NG v$(cat $BASE/RELEASE 2>/dev/null) $(cut -d- -f1 $BASE/VERSION 2>/dev/null)"
+    ( n=0; while [ $n -lt 24 ]; do
+        python $BASE/bin/screen_page.py --tag "$TAG"; sleep 5; n=$((n + 1))
+      done ) >/dev/null 2>&1 & ;;
+esac
 rm -f $CAMERA_FLAG
 # etc/last-boot: the mode booted last time, which Ask at bootup uses when nobody answers.
 case "${VEHICLE:-solo}" in

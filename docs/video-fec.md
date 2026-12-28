@@ -67,7 +67,7 @@ the RC bridge does not depend on it.
 
 ## Where to see / change it
 
-- Phone page (http://10.1.1.1/), Radio link: "Video link (camera)". Status shows the mode and
+- Phone page (http://10.1.1.1/controller), Radio link: "Video link (camera)". Status shows the mode and
   the ratio the camera reports (only while camera video runs; in settings mode it is paused).
 - HDMI menu, Ground station: "Video link" (Adaptive FEC / Adaptive link / Fixed ...) and
   "Video FEC / MCS now" (plus the alink score).

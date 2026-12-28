@@ -65,7 +65,7 @@ DEFAULTS = {"MENU_PORT": "14670", "MENU_CTL_PORT": "14671", "MENU_MAV_PORT": "14
             "OSD_EXTRAS_PORT": "14591", "MAV_UPLINK_PORT": "14560", "GCS_SYSID": "255",
             "GCS_COMPID": "190", "TARGET_SYSID": "1", "MENU_INVERT_Y": "0",
             "LOG_DIR": "/log/solo-openipc", "CAL_PORT": "14673",
-            "OSD_BATT_TYPE": "auto", "OSD_BATT_CELLS": "0"}
+            "OSD_BATT_TYPE": "auto", "OSD_BATT_CELLS": "0", "OSD_MESSAGES": "1", "OSD_LINK": "1", "MENU_BUTTON": "preset1"}
 
 VISIBLE = 9               # rows on screen (hdmi_osd draws up to 11)
 STICK_ON = 330            # us from centre: a stick "press"
@@ -101,8 +101,8 @@ def x25(data, crc=0xFFFF):
     return crc
 
 
-CRC_EXTRA = {0: 50, 22: 220, 76: 152, 77: 143, 110: 84, 191: 92, 192: 36, 251: 170, 252: 44, 253: 83}
-MSG_LEN = {0: 9, 22: 25, 76: 33, 77: 3, 110: 254, 191: 27, 192: 44, 251: 18, 252: 18, 253: 51}      # full payload length (v2 trims zeros)
+CRC_EXTRA = {0: 50, 1: 124, 22: 220, 24: 24, 76: 152, 77: 143, 110: 84, 191: 92, 192: 36, 251: 170, 252: 44, 253: 83}
+MSG_LEN = {0: 9, 1: 31, 22: 25, 24: 30, 76: 33, 77: 3, 110: 254, 191: 27, 192: 44, 251: 18, 252: 18, 253: 51}      # full payload length (v2 trims zeros)
 
 
 class Mav(object):
@@ -142,7 +142,7 @@ class Mav(object):
         return self.frame2(23, 168, struct.pack("<fBB16sB", value, tsys, tcomp, raw(name), ptype))
 
 
-def mav_frames(data):
+def mav_frames(data, skip=()):
     """(msgid, sysid, compid, payload) of the CRC-valid v1 / v2 frames we know.
     v2 payloads are padded back to their full length."""
     d = bytearray(data)
@@ -154,7 +154,7 @@ def mav_frames(data):
             if end > len(d):
                 break
             msgid = d[i + 7] | d[i + 8] << 8 | d[i + 9] << 16
-            if msgid in CRC_EXTRA:
+            if msgid in CRC_EXTRA and msgid not in skip:
                 crc = x25(bytearray([CRC_EXTRA[msgid]]), x25(bytes(d[i + 1:i + 10 + n])))
                 if crc == d[i + 10 + n] | d[i + 11 + n] << 8:
                     p = bytes(d[i + 10:i + 10 + n])
@@ -169,7 +169,7 @@ def mav_frames(data):
         if i + 8 + n > len(d):
             break
         msgid = d[i + 5]
-        if msgid in CRC_EXTRA:
+        if msgid in CRC_EXTRA and msgid not in skip:
             body = bytes(d[i + 1:i + 6 + n])
             crc = x25(bytearray([CRC_EXTRA[msgid]]), x25(body))
             if crc == d[i + 6 + n] | d[i + 7 + n] << 8:
@@ -309,6 +309,11 @@ PARAMS = [
     Param("BATT_FS_LOW_ACT", "Battery low action", options=ACT_BATT),
     Param("SYSID_MYGCS", "GCS system ID", ro=True),
 ]
+if STOCK:       # the Solo's own sticks: losing them is the radio failsafe, not the GCS one
+    PARAMS.insert([p.name for p in PARAMS].index("FS_GCS_ENABLE"), Param("FS_THR_ENABLE", "Radio loss action", options=[
+        (0, "Off"), (1, "RTL"), (2, "Continue in Auto"), (3, "Land"), (4, "SmartRTL or RTL"),
+        (5, "SmartRTL or Land"), (6, "Auto land or RTL"), (7, "Brake or Land")]))
+GPS_FIX = {0: "no GPS", 1: "no fix", 2: "2D", 3: "3D", 4: "DGPS", 5: "RTK float", 6: "RTK fixed"}
 
 
 def mbps(v):
@@ -319,6 +324,7 @@ ONOFF = [("1", "On"), ("0", "Off")]
 MODE_NAMES = ["STABILIZE", "ACRO", "ALT_HOLD", "AUTO", "GUIDED", "LOITER", "RTL", "CIRCLE",
               "LAND", "DRIFT", "SPORT", "FLIP", "AUTOTUNE", "POSHOLD", "BRAKE", "THROW",
               "GUIDED_NOGPS", "SMART_RTL", "FLOWHOLD", "FOLLOW", "ZIGZAG", "SYSTEMID", "AUTO_RTL"]
+ARDUCOPTER_MODES = dict(zip([0, 1, 2, 3, 4, 5, 6, 7, 9, 11, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 24, 25, 27], MODE_NAMES))
 # Fly is fixed (click Loiter, hold arm / take off / land) and landing in place is Fly hold only
 # (Jon, 2026-12-08), so neither is offered here; see rc_bridge.py MODE_BUTTONS.
 MODE_OPTS = [("", "Nothing")] + [(m, m.replace("_", " ").title().replace("Rtl", "RTL")
@@ -415,7 +421,9 @@ def build_pages(camera):
         Choice("OSD_TEXT_SIZE", "Text size", [("s", "Small"), ("m", "Medium"), ("l", "Large")], "osd"),
         Choice("OSD_BG", "Panels", [("dark", "Dark"), ("grey", "Grey"), ("blue", "Blue"),
                                     ("none", "None (text only)")], "osd"),
-        Choice("OSD_OPACITY", "Opacity", [(str(p), "%d %%" % p) for p in range(10, 101, 5)], "osd")])
+        Choice("OSD_OPACITY", "Opacity", [(str(p), "%d %%" % p) for p in range(10, 101, 5)], "osd"),
+        Choice("OSD_MESSAGES", "Messages bar", ONOFF, "osd"),
+        Choice("OSD_LINK", "Wi-Fi link panel", ONOFF, "osd")])
     rows = []
     for b, bn in MODE_BTN_NAMES:
         for t, tn in TRIG_NAMES:
@@ -441,19 +449,22 @@ def build_pages(camera):
             Action("Use Browser Setup", "settings", "video pauses")]
     pages["ctrl"] = ("Controller", ctrl)
     if STOCK:
-        pages["main"] = ("Solo settings", [Page("osd", "OSD look"), Page("ctrl", "Controller"),
+        pages["main"] = ("Solo settings", [Page("osd", "OSD look"),
+                                           Page("solo_buttons", "Controller buttons"), Page("ctrl", "Controller"),
                                            Page("params", "ArduPilot parameters"), Page("calib", "Calibration"),
                                            Page("lastpos", "Last position"), Page("status", "Status"),
                                            Action("Close", "close")])
-        pages["ctrl"] = ("Controller", [ctrl[0],
+        pages["ctrl"] = ("Controller", [ctrl[0], Action("Save", "save"),
+                                        Info("Phone settings page", lambda m: "10.1.1.1/controller")])
+        pages["solo_buttons"] = ("Controller buttons", [
                                         Choice("SOLO_BTN_A", "A click", SOLO_BTN_OPTS, "shotbtn", "on the Solo"),
                                         Choice("SOLO_A_SHORT", "A short hold", SOLO_HOLD_OPTS, "shotbtn", "2 s, on the Solo"),
                                         Choice("SOLO_A_LONG", "A long hold", SOLO_HOLD_OPTS, "shotbtn", "3 s, on the Solo"),
                                         Choice("SOLO_BTN_B", "B click", SOLO_BTN_OPTS, "shotbtn", "on the Solo"),
                                         Choice("SOLO_B_SHORT", "B short hold", SOLO_HOLD_OPTS, "shotbtn", "2 s, on the Solo"),
                                         Choice("SOLO_B_LONG", "B long hold", SOLO_HOLD_OPTS, "shotbtn", "3 s, on the Solo"),
-                                        Action("Save", "save"),
-                                        Info("Phone settings page", lambda m: "http://10.1.1.1/")])
+                                        Choice("MENU_BUTTON", "This menu (hold)", ctrl[4].options, "conf", "at once"),
+                                        Action("Save", "save")])
     pages["params"] = ("ArduPilot parameters", list(PARAMS) + [
         Page("params_all", "All parameters"),
         Action("Save to vehicle", "save")])
@@ -466,7 +477,7 @@ def build_pages(camera):
         Info("Age", lambda m: m.lastpos("age")),
         Info("GPS", lambda m: m.lastpos("gps")),
         Info("Vehicle then", lambda m: m.lastpos("armed")),
-        Info("Map link", lambda m: "phone page, http://10.1.1.1/")])
+        Info("Map link", lambda m: "10.1.1.1/controller")])
     pages["status"] = ("Status", [
         Info("Mode", lambda m: "Solo-NG, OpenIPC camera"),
         Info("Video signal", lambda m: m.link_text()),
@@ -476,6 +487,9 @@ def build_pages(camera):
         Info("Sticks", lambda m: m.rc_text())])
     if STOCK:
         pages["status"] = ("Status", [Info("Mode", lambda m: "Solo (stock SoloLink)"),
+                                      Info("Vehicle", lambda m: m.vehicle_text()),
+                                      Info("Battery", lambda m: m.battery_text()),
+                                      Info("GPS", lambda m: m.gps_text()),
                                       Info("Controller CPU", lambda m: m.ctrl_temp())])
     return pages
 
@@ -761,6 +775,7 @@ class Menu(object):
         self.cam_kind = ""        # "get" / "set" / "link"
         self.link_force = False   # Ground station: camera didn't answer, next Save = controller only
         self.solo_btn = {}        # stock mode: the Solo's A / B settings (solo_buttons)
+        self.veh = {}             # stock mode, while open: message id -> (payload, time), for Status
         # ArduPilot calibration (bin/calib.py); also driven by the phone page over CAL_PORT
         self.cal = calib.Calib(lambda f: self.out.append(("mav", f)), self.mav.sysid, self.mav.compid,
                                self.tsys, self.tcomp)
@@ -826,19 +841,21 @@ class Menu(object):
         """The Calibration page: what can start now, or what the running one needs."""
         c = self.cal
         st = {"idle": "ready", "starting": "starting", "side": "side %d of 6" % c.step,
-              "sampling": "measuring", "running": "running", "done": "done", "failed": "failed"}[c.state]
+              "sampling": "measuring", "running": "running", "restarting": "restarting", "done": "done", "failed": "failed"}[c.state]
         rows = [Info("Status", lambda m: st if m.cal.present(time.time()) or m.cal.busy() else "no vehicle heard")]
         if c.kind == "mag":
             rows += [Info(n, (lambda v: lambda m: v)(v)) for n, v in c.mag_lines()]
         if c.state == "side":
             rows += [Action("In place: measure", "cal_next", "side %d of 6" % c.step), Action("Cancel", "cal_cancel")]
+        elif c.state == "restarting":
+            pass
         elif c.busy():
             rows += [Action("Cancel", "cal_cancel")]
         else:
             rows += [Action("Level (flat surface)", "cal_level", "a second"),
                      Action("IMU (6 sides)", "cal_accel", "about 2 min"),
-                     Action("Compass (rotate)", "cal_mag", "about 1 min"),
-                     Action("Reboot autopilot", "cal_reboot", "after compass")]
+                     Action("Compass (rotate)", "cal_mag", "a few minutes"),
+                     Action("Reboot autopilot", "cal_reboot")]
         return rows
 
     def cal_do(self, action, now):
@@ -850,13 +867,20 @@ class Menu(object):
             log("calibration %s" % action)
         self.cal_cursor()
 
+    def alive(self):
+        """To the bridge, every second. A calibration takes minutes without a button: the menu stays
+        open for it, and while the autopilot restarts after it."""
+        if self.cal.state == "restarting":
+            return "alive restart"
+        return "alive busy" if self.cal.busy() else "alive"
+
     def cal_cursor(self):
         """On the Calibration page, while one runs: the cursor on its first action."""
         if self.page != "calib":
             return
         items = self.items()
         if self.cal.busy():
-            self.sel = [i for i, it in enumerate(items) if isinstance(it, Action)][0]
+            self.sel = ([i for i, it in enumerate(items) if isinstance(it, Action)] or [0])[0]
         self.sel = min(self.sel, len(items) - 1)
 
     def cal_request(self, line, now):
@@ -912,6 +936,34 @@ class Menu(object):
         if what == "armed":
             return "armed (flying)" if p.get("armed") else "disarmed"
         return ""
+
+    def veh_msg(self, msgid):
+        p, t = self.veh.get(msgid, (None, 0))
+        return p if p is not None and time.time() - t < 5 else None
+
+    def vehicle_text(self):
+        p = self.veh_msg(0)
+        if p is None:
+            return "no heartbeat"
+        mode = struct.unpack("<I", p[:4])[0]
+        name = ARDUCOPTER_MODES.get(mode, "mode %d" % mode)
+        return "%s, %s" % ("ARMED" if bytearray(p)[6] & 128 else "disarmed", name.replace("_", " "))
+
+    def battery_text(self):
+        p = self.veh_msg(1)
+        if p is None:
+            return "--"
+        mv, pct = struct.unpack("<H", p[14:16])[0], struct.unpack("<b", p[30:31])[0]
+        if mv == 0xFFFF:
+            return "--"
+        return "%.1f V%s" % (mv / 1000.0, ", %d %%" % pct if pct >= 0 else "")
+
+    def gps_text(self):
+        p = self.veh_msg(24)
+        if p is None:
+            return "--"
+        fix, sats = bytearray(p)[28], bytearray(p)[29]
+        return "%s, %s sats" % (GPS_FIX.get(fix, "fix %d" % fix), "--" if sats == 255 else sats)
 
     def ctrl_temp(self):
         try:
@@ -971,6 +1023,9 @@ class Menu(object):
         self.staged, self.warned = {}, False
         self.reload()
         self.status = ("", "")
+        if self.cal.busy():
+            self.go("calib")          # it was closed in the middle of a calibration
+            self.cal_cursor()
         if STOCK:
             self.solo_btn_get()
         else:
@@ -1209,7 +1264,7 @@ class Menu(object):
                 self.say("Saved: the sticks restart now", "g", now)
                 spawn(["sh", BASE + "/settings-mode.sh", "apply"])
             return
-        if self.page == "ctrl":
+        if self.page in ("ctrl", "solo_buttons"):
             btn = dict((k, v) for k, v in self.staged.items() if k in SOLO_BTN or k in solo_holds.KEYS)
             if btn:
                 got = {}
@@ -1233,9 +1288,10 @@ class Menu(object):
                     self.say("Saved on the Solo", "g", now)
                     return
             if self.write_conf(dict(self.staged), now):
-                restart = any(k in self.staged for k in ("IDLE_SLEEP_MIN", "DVR_AUTO_ARM", "CAM_MAX_POWER_ARMED", "MENU_BUTTON"))
+                restart = not STOCK and any(k in self.staged for k in ("IDLE_SLEEP_MIN", "DVR_AUTO_ARM", "CAM_MAX_POWER_ARMED", "MENU_BUTTON"))
+                later = "VEHICLE" in self.staged
                 self.staged = {}
-                self.say("Saved" + (": the sticks restart now" if restart else ": next power-on"), "g", now)
+                self.say("Saved" + (": the sticks restart now" if restart else ": next power-on" if later else ""), "g", now)
                 if restart:
                     spawn(["sh", BASE + "/settings-mode.sh", "apply"])
 
@@ -1426,7 +1482,12 @@ class Menu(object):
 
     def on_mav(self, data, now):
         changed = False
-        for msgid, sysid, compid, p in mav_frames(data):
+        show = STOCK and self.is_open
+        for msgid, sysid, compid, p in mav_frames(data, () if show else (1, 24)):
+            if show and msgid in (0, 1, 24) and sysid == self.tsys and compid == self.tcomp:
+                self.veh[msgid] = (p, now)
+                if msgid != 0:
+                    continue
             self.cal.on_frame(msgid, sysid, compid, p, now)
             if msgid == 22 and sysid == self.tsys:      # PARAM_VALUE
                 self.on_param(p, now)
@@ -1670,7 +1731,7 @@ def main():
                 time.sleep(0.01)    # paced, as SoloWebUtility2: the autopilot drops reads when flooded
         if now >= next_alive:
             next_alive = now + 1.0
-            out.sendto(b"alive", ctl)
+            out.sendto(raw(m.alive()), ctl)
         if dirty or (m.is_open and now >= next_draw):
             # once a second while open (hdmi_osd hides it after 3 s of silence)
             out.sendto(raw(m.render(now)), osd)

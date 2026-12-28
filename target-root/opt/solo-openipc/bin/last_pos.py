@@ -26,6 +26,7 @@ import math
 import os
 import struct
 import sys
+import threading
 import time
 
 PATH = "/log/solo-openipc/last-position.json"
@@ -58,6 +59,9 @@ class PositionLog(object):
         self.write_t = 0.0
         self.dirty_disarm = False
         self.err_logged = False
+        self._lock = threading.Lock()
+        self._pending = None        # newest record not yet on flash
+        self._busy = False
 
     def feed(self, sysid, msgid, p, now=None):
         """One parsed MAVLink message (v1 or v2 payload; v2's trimmed zeros are padded)."""
@@ -126,6 +130,32 @@ class PositionLog(object):
                "armed": bool(self.armed),
                # GPS time first: the controller clock can be wrong (no RTC, 1970)
                "time": self.gps_utc or (now if clock_ok(now) else None)}
+        self.written = (lat, lon)
+        self.write_t = now
+        # The file goes out on a thread of its own: fsync on the controller's flash can
+        # take a second or more while other data (the DVR recording) is being written,
+        # and the callers are the stick loops (rc_bridge.py). Done inline, that wait
+        # paused the sticks every few seconds in flight (2026-12-18 bench, up to 1.4 s).
+        with self._lock:
+            self._pending = rec
+            if self._busy:
+                return              # the running write picks up the newest record next
+            self._busy = True
+        t = threading.Thread(target=self._writer)
+        t.daemon = True
+        t.start()
+
+    def _writer(self):
+        while True:
+            with self._lock:
+                rec = self._pending
+                self._pending = None
+                if rec is None:
+                    self._busy = False
+                    return
+            self._save(rec)
+
+    def _save(self, rec):
         tmp = self.path + ".tmp"
         try:
             d = os.path.dirname(self.path)
@@ -142,8 +172,16 @@ class PositionLog(object):
             if not self.err_logged and self.log:
                 self.log("last position: %s" % e)
             self.err_logged = True
-        self.written = (lat, lon)
-        self.write_t = now
+
+    def wait(self, timeout=5.0):
+        """Until the background write is done (tests, and before exiting)."""
+        end = time.time() + timeout
+        while time.time() < end:
+            with self._lock:
+                if not self._busy:
+                    return True
+            time.sleep(0.01)
+        return False
 
 
 def read(path=None):

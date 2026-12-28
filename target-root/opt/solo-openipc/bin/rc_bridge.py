@@ -22,8 +22,9 @@
 #   - MAVLink v1 RC_CHANNELS_OVERRIDE at RC_RATE_HZ and a GCS HEARTBEAT at 1 Hz
 #     (sysid GCS_SYSID=255) to 127.0.0.1:MAV_UPLINK_PORT (wfb_tx -u).
 #   - MAVLink v1 frames to 127.0.0.1:SCREEN_PORT (stm32 forwards them to the
-#     STM32, which only accepts v1 / 0xFE). v2 frames are converted to v1 when
-#     the message id is < 256 and known to the stock pymavlink dialect.
+#     STM32). With 4.0.0 screen firmware (v1 / 0xFE only) v2 frames are converted
+#     to v1 when the message id is < 256 and known to the stock pymavlink dialect;
+#     with Open Solo 4.1.0+ firmware (/STM_VERSION >= 4.1.0) v2 passes through.
 #
 # Settings come from /opt/solo-openipc/etc/openipc.conf (KEY=VALUE lines).
 # Writes only LOG_DIR and /var/run/solo-openipc-rc.status. Holding Preset 1 +
@@ -44,6 +45,10 @@ import time
 
 CONF = "/opt/solo-openipc/etc/openipc.conf"
 STATUS_FILE = "/var/run/solo-openipc-rc.status"
+# start-rc.sh runs bin/rc_tx (the C stick sender, build/rc_tx) when RC_SENDER=c and
+# marks it with this file. Then rc_tx owns RC_IN_PORT and sends the overrides; this
+# bridge gets each stick frame from it on RC_FWD_PORT and sends it the channel plan.
+RCTX_RUN = "/var/run/solo-openipc-rctx.run"
 
 DEFAULTS = {
     "RC_IN_PORT": "15005",
@@ -62,6 +67,9 @@ DEFAULTS = {
     "TLOG_DIR": "/log/solo-openipc/tlog",
     "RC_RATE_HZ": "100",
     "RC_STALE_MS": "300",
+    "RC_SENDER": "c",
+    "RC_FWD_PORT": "15007",
+    "RC_CTL_PORT": "15008",
     "GCS_SYSID": "255",
     "GCS_COMPID": "190",
     "TARGET_SYSID": "1",
@@ -253,6 +261,71 @@ def log(msg):
     sys.stdout.flush()
 
 
+try:
+    import Queue as queue       # Python 2.7 on the controller
+except ImportError:
+    import queue
+import threading
+
+_BG_FLUSH = object()
+
+
+class BgFile(object):
+    """A file written by its own thread. The flight log lives on the controller's flash,
+    and a write or flush there can wait a second or more while the kernel writes out other
+    data (the DVR recording, most of all). Done in the main loop, that wait stopped the
+    sticks: the bench measured pauses up to 1.4 s, and in flight one passed RC_OVERRIDE_TIME
+    and the copter went to RTL (2026-12-18). Here open, write, flush and close only queue."""
+
+    def __init__(self, path, maxq=20000):
+        self.path = path
+        self.q = queue.Queue(maxq)
+        self.dropped = 0
+        t = threading.Thread(target=self._run)
+        t.daemon = True
+        t.start()
+
+    def _put(self, item):
+        try:
+            self.q.put_nowait(item)
+        except queue.Full:
+            self.dropped += 1       # the flash is far behind: lose log data, never sticks
+
+    def write(self, data):
+        self._put(data)
+
+    def flush(self):
+        self._put(_BG_FLUSH)
+
+    def close(self):
+        self._put(None)
+
+    def _run(self):
+        try:
+            fp = open(self.path, "wb")
+        except (IOError, OSError) as e:
+            log("tlog open failed: %s" % e)
+            fp = None
+        while True:
+            item = self.q.get()
+            if item is None:
+                break
+            if fp is None:
+                continue
+            try:
+                if item is _BG_FLUSH:
+                    fp.flush()
+                else:
+                    fp.write(item)
+            except (IOError, OSError):
+                pass
+        if fp is not None:
+            try:
+                fp.close()
+            except (IOError, OSError):
+                pass
+
+
 def load_conf(path):
     cfg = dict(DEFAULTS)
     try:
@@ -342,32 +415,100 @@ def retarget_command_long(fr, tcomp):
     return "\xfe" + body + struct.pack("<H", x25crc(body + chr(152)))
 
 
+# What main() itself reads (armed state, mode, acks, the STM32's commands): known even
+# without pymavlink. msgid -> (crc_extra, v1 payload length)
+OWN_MSGS = {0: (50, 9), 1: (124, 31), 11: (89, 6), 24: (24, 30), 30: (39, 28), 33: (104, 28),
+            74: (20, 20), 76: (152, 33), 77: (143, 3)}
+
+
 def build_v1_table():
-    """msgid -> (crc_extra, v1 payload length), from the stock pymavlink."""
-    table = {}
+    """msgid -> (crc_extra, v1 payload length), from the stock pymavlink. Open Solo 4.0.0 has
+    pymavlink 1.x (classes with "format"), 4.1.0 has 2.4.37 (a struct.Struct "unpacker")."""
+    table = dict(OWN_MSGS)
     try:
         from pymavlink.dialects.v10 import ardupilotmega as dialect
         for msgid, cls in dialect.mavlink_map.items():
             if msgid < 256:
-                table[msgid] = (cls.crc_extra, struct.calcsize(cls.format))
+                fmt = getattr(cls, "format", None)
+                table[msgid] = (cls.crc_extra, struct.calcsize(fmt) if fmt else cls.unpacker.size)
     except Exception, e:
-        log("pymavlink table unavailable (%s); only v1 frames reach the screen" % e)
+        log("pymavlink table unavailable (%s); few v2 messages can be converted to v1" % e)
     return table
+
+
+def version_at_least(v, want):
+    """True if version string v (e.g. '4.1.0', '4.1.0-ng1') is >= want ('4.1.0')."""
+    def nums(s):
+        out = []
+        for p in s.strip().split("-")[0].split("."):
+            if not p.isdigit():
+                break
+            out.append(int(p))
+        return out
+    have = nums(v or "")
+    return bool(have) and have >= nums(want)
+
+
+def stm_mavlink2(path="/STM_VERSION"):
+    """True when the controller's STM32 firmware speaks MAVLink2 (Open Solo 4.1.0 or later).
+    4.0.0 and 4.0.0-ngN only accept v1. Signing is never used."""
+    try:
+        f = open(path)
+        try:
+            return version_at_least(f.readline(), "4.1.0")
+        finally:
+            f.close()
+    except (IOError, OSError):
+        return False
 
 
 class MavStream(object):
     """Re-frames a MAVLink byte stream (v1 and v2) split across datagrams."""
 
-    def __init__(self, v1_table):
+    def __init__(self, v1_table, pass_v2=None):
         self.buf = ""
         self.v1_table = v1_table
+        # Open Solo 4.1.0+ screen firmware takes v2 itself: pass it through unchanged
+        self.pass_v2 = stm_mavlink2() if pass_v2 is None else pass_v2
         self.v1 = 0
         self.v2_converted = 0
         self.v2_dropped = 0
         self.junk = 0
 
     def feed(self, data):
-        """Returns a list of complete v1 frames (as strings)."""
+        """The complete frames to send on, as strings: v1, and v2 unchanged with pass_v2."""
+        return [f for f in [self.passed(f) for f in self.split(data)] if f]
+
+    def feed_both(self, data):
+        """(v1 frames to read here, frames to send on). With pass_v2 a v2 frame is sent on
+        unchanged and also converted, because everything that looks into a frame here (armed
+        state, mode, COMMAND_ACK, the STM32's commands) reads v1 offsets. The first list has
+        (v1 frame, frame to send on) pairs, without the v2 messages v1 can't carry."""
+        read, on = [], []
+        for f in self.split(data):
+            v1 = f if f[0] == "\xfe" else self.v2_to_v1(f, ord(f[1]))
+            f = self.passed(f, v1)
+            if f:
+                on.append(f)
+            if v1:
+                read.append((v1, f))
+        return read, on
+
+    def passed(self, f, v1=None):
+        """The frame to send on for a frame that came in, None if there is none."""
+        if f[0] == "\xfe":
+            self.v1 += 1
+            return f
+        if not self.pass_v2:
+            f = v1 or self.v2_to_v1(f, ord(f[1]))
+        if f:
+            self.v2_converted += 1
+        else:
+            self.v2_dropped += 1
+        return f
+
+    def split(self, data):
+        """The complete v1 and v2 frames, as they came."""
         self.buf += data
         out = []
         buf = self.buf
@@ -382,7 +523,6 @@ class MavStream(object):
                 if n - i < flen:
                     break
                 out.append(buf[i:i + flen])
-                self.v1 += 1
                 i += flen
             elif c == "\xfd":
                 if n - i < 12:
@@ -392,12 +532,7 @@ class MavStream(object):
                 flen = plen + 12 + (13 if incompat & 1 else 0)
                 if n - i < flen:
                     break
-                f = self.v2_to_v1(buf[i:i + flen], plen)
-                if f:
-                    out.append(f)
-                    self.v2_converted += 1
-                else:
-                    self.v2_dropped += 1
+                out.append(buf[i:i + flen])
                 i += flen
             else:
                 self.junk += 1
@@ -508,6 +643,35 @@ class RcMapper(object):
             out.append(max(self.lo, min(self.hi, v)))
         for chan, v in self.btn_ch.items():
             out[chan - 1] = v
+        return out
+
+    def plan(self, centre_rp=False):
+        """channels() as 8 specs for bin/rc_tx (see build/rc_tx/rc_tx.c): x<out> as it is,
+        s<stick>,<add>,<scale>,<rev>,<trim> or v<value>,<scale>,<rev>,<trim> transformed.
+        centre_rp: roll and pitch held at 1500 (the HDMI menu)."""
+        idx = {"throttle": 0, "roll": 1, "pitch": 2, "yaw": 3, "unused": 4, "tilt": 5,
+               "pause": 6, "paddle": 7}
+        out = []
+        for i, name in enumerate(self.map):
+            chan = i + 1
+            if chan in self.btn_ch:
+                out.append("x%d" % self.btn_ch[chan])
+                continue
+            if name == "release":
+                out.append("x0")
+                continue
+            if name == "ignore" or (name == "mode" and self.mode_slot < 1):
+                out.append("x%d" % UINT16_MAX)
+                continue
+            tail = ",%d,%d,%d" % (self.scale[i], 1 if chan in self.reverse else 0, self.trim[i])
+            if name == "mode":
+                out.append("v%d" % self.mode_pwm[self.mode_slot - 1] + tail)
+            elif name.isdigit():
+                out.append("v%d" % int(name) + tail)
+            elif centre_rp and name in ("roll", "pitch"):
+                out.append("v1500" + tail)
+            else:
+                out.append("s%d,%d" % (idx[name], 1000 if name == "paddle" else 0) + tail)
         return out
 
 
@@ -774,8 +938,12 @@ def main():
         menu_ctl = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         menu_ctl.bind(("127.0.0.1", int(cfg["MENU_CTL_PORT"])))
 
+    c_sender = os.path.exists(RCTX_RUN)
+    rc_ctl = ("127.0.0.1", int(cfg["RC_CTL_PORT"]))
+    plan_sent = None
+    next_plan = 0.0
     rc_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    rc_sock.bind(("127.0.0.1", int(cfg["RC_IN_PORT"])))
+    rc_sock.bind(("127.0.0.1", int(cfg["RC_FWD_PORT"] if c_sender else cfg["RC_IN_PORT"])))
     # Non-blocking: each wake drains every queued stick frame and keeps only the
     # newest, so a busy loop can never fall behind and fly on old stick positions.
     rc_sock.setblocking(0)
@@ -796,9 +964,9 @@ def main():
         log("last position off: %s" % e)
         poslog = None
     stm_stream = MavStream(build_v1_table())   # MAVLink the STM32 sends up
-    log("rc_bridge up: rc<-udp:%s uplink->%s downlink<-udp:%s screen->%s rate=%s Hz map=%s"
-        % (cfg["RC_IN_PORT"], uplink, cfg["MAV_DOWNLINK_PORT"], screen, rate,
-           cfg["RC_MAP"]))
+    log("rc_bridge up: rc<-udp:%s uplink->%s downlink<-udp:%s screen->%s rate=%s Hz map=%s%s"
+        % (cfg["RC_FWD_PORT"] if c_sender else cfg["RC_IN_PORT"], uplink, cfg["MAV_DOWNLINK_PORT"], screen, rate,
+           cfg["RC_MAP"], "; sticks sent by rc_tx" if c_sender else ""))
 
     raw = None
     raw_t = 0.0
@@ -982,7 +1150,8 @@ def main():
                     out_sock.sendto(d, dst)
                 # Always parse: the armed state guards settings mode even with
                 # the screen telemetry off.
-                frames = stream.feed(d)
+                pairs, passed = stream.feed_both(d)
+                frames = [p[0] for p in pairs]      # v1, to read; "passed" goes to log and screen
                 if frames and (veh_seen_t is not None or any(ord(x[3]) == tsys for x in frames)):
                     tnow = time.time()
                     if tlog_fp is None:
@@ -996,7 +1165,7 @@ def main():
                             tpath = os.path.join(tdir, "%s_%d.tlog" % (tname, tidx))
                             tidx += 1
                         try:
-                            tlog_fp = open(tpath, "wb")
+                            tlog_fp = BgFile(tpath)
                             tlog_flush = tnow
                             log("tlog started: %s" % tpath)
                         except IOError, e:
@@ -1004,7 +1173,7 @@ def main():
                             tlog_fp = None
                     if tlog_fp is not None:
                         hdr_ts = struct.pack(">Q", int(tnow * 1000000))
-                        for fr_t in frames:
+                        for fr_t in passed:
                             tlog_fp.write(hdr_ts + fr_t)
                         tlog_last = tnow
                         if tnow - tlog_flush >= 1.0:
@@ -1099,9 +1268,9 @@ def main():
                             next_shot = time.time()
                         elif ord(f[8]) == 0:
                             zoom_refused = False
-                if screen_on and frames:
-                    link_seq = send_link_packets(scr_sock, screen, frames, link_seq)
-                    st["screen_tx"] += len(frames)
+                if screen_on and passed:
+                    link_seq = send_link_packets(scr_sock, screen, passed, link_seq)
+                    st["screen_tx"] += len(passed)
             elif s is scr_sock:
                 d = scr_sock.recv(4096)
                 # MAVLink from the STM32 itself (e.g. arm request on a Fly hold);
@@ -1109,7 +1278,7 @@ def main():
                 # the idle screen is faking one.
                 if veh_seen_t is not None and time.time() - veh_seen_t < 3.0:
                     keep = []
-                    for fr in stm_stream.feed(d):
+                    for fr, fr_on in stm_stream.feed_both(d)[0]:
                         mid = ord(fr[5])
                         cl = command_long_info(fr)
                         if mode_cmds and (mid == 11 or (cl and cl[0] == MAV_CMD_DO_SET_MODE)):
@@ -1127,7 +1296,7 @@ def main():
                             log("STM32 command %d (param1 %g) -> autopilot" % (cl[0], cl[1]))
                             keep.append(retarget_command_long(fr, tcomp))
                         else:
-                            keep.append(fr)
+                            keep.append(fr_on)
                     d = "".join(keep)
                     if d:
                         out_sock.sendto(d, uplink)
@@ -1140,6 +1309,8 @@ def main():
                 d = menu_ctl.recv(256)
                 if d.startswith("alive"):
                     menu_alive_t = time.time()
+                    if d != "alive":
+                        menu_input_t = menu_alive_t     # a calibration runs: not idle
                 elif d.startswith("close") and menu_open:
                     menu_close = "menu"
             elif s is buttons.sock:
@@ -1539,7 +1710,24 @@ def main():
         # An override goes out as soon as a new stick frame arrives (saves up to one
         # tick, ~10 ms on average), at most RC_RATE_HZ / 0.6; the tick still
         # repeats the last frame if the STM32 goes quiet.
-        if now >= next_tx or (rc_fresh and now - last_ovr_t >= 0.6 * period):
+        if c_sender:
+            # bin/rc_tx sends the sticks; it only needs to know what they are made of.
+            # Sent on every change and twice a second (rc_tx may have restarted).
+            plan = "P %d %d %d %d %d %d %d %d %s" % (
+                tsys, tcomp, writer.sysid, writer.compid, int(stale * 1000), int(rate),
+                mapper.lo, mapper.hi, " ".join(mapper.plan(menu_open)))
+            if plan != plan_sent or now >= next_plan:
+                out_sock.sendto(plan, rc_ctl)
+                plan_sent = plan
+                next_plan = now + 0.5
+                if raw is not None:     # for the status page (rc_tx has its own status file)
+                    st["last_ch"] = mapper.channels(raw[:1] + (1500, 1500) + raw[3:] if menu_open else raw)
+                st["sender"] = "rc_tx"
+            rc_fresh = False
+            # next_tx sets the select timeout; left in the past it spun the loop at 90 %
+            # CPU (nice -10), starving the HDMI overlay (2026-12-18).
+            next_tx = next_plan
+        elif now >= next_tx or (rc_fresh and now - last_ovr_t >= 0.6 * period):
             rc_fresh = False
             last_ovr_t = now
             next_tx = now + period

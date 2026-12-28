@@ -6,6 +6,22 @@
 # bridge 5 steps: 97 -> 70 -> 25 stick updates/s (2026-12-14, jerky plane surfaces).
 renice 0 $$ >/dev/null 2>&1
 
+# run_logged PIDFILE LOGFILE command...: start command in the background with its output
+# going through a pipe to cat, which appends it to LOGFILE; PIDFILE gets the command's pid.
+# The wfb programs are single-threaded and write a stats line every second. Written
+# straight to /log, that write waited up to ~1 s whenever the eMMC was busy (ext3 commits,
+# the DVR recording); meanwhile wfb_tx read no stick packets, then sent the backlog at
+# once into its 8-packet queue and dropped most of it. Through the pipe (64 KB) only cat
+# waits. Bench 2026-12-18, storage busy: 5 drop seconds in 240 s before, 0 in 300 s after.
+run_logged() {
+    _pf=$1; _lf=$2; shift 2
+    rm -f $_pf
+    ( "$@" 2>&1 & echo $! > $_pf; wait 2>/dev/null ) 2>/dev/null | cat >> $_lf &
+    _n=0
+    while [ ! -s $_pf ] && [ $_n -lt 50 ]; do usleep 20000; _n=$((_n + 1)); done
+    RUN_PID=$(cat $_pf 2>/dev/null)
+}
+
 # True if the Wi-Fi card can tune $CHANNEL (e.g. 161 = 5805 MHz needs the
 # 5 GHz WLE200NX; the stock card is 2.4 GHz only). Putting a card that can't
 # tune the channel into monitor mode would just take the AP down for nothing.

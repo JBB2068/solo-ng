@@ -1,14 +1,14 @@
 # ArduPilot calibration (level, IMU, compass)
 
 Started from the HDMI menu (**Calibration** page, both Solo-NG and stock SoloLink mode) or the phone page
-(http://10.1.1.1/, **Calibration (ArduPilot)** section). Requested by Jon, 2026-12-13.
+(http://10.1.1.1/controller, **Calibration (ArduPilot)** section). Requested by Jon, 2026-12-13.
 
 | Action | MAVLink | What you do |
 |---|---|---|
 | Level | `MAV_CMD_PREFLIGHT_CALIBRATION` (241), param5 = 2 | vehicle flat and still; done in a second |
 | IMU (6 sides) | 241, param5 = 1; the autopilot asks for each side with `MAV_CMD_ACCELCAL_VEHICLE_POS` (42429) | put the vehicle level, on its left side, right side, nose down, nose up, on its back; confirm each (A on "In place: measure", or Pause, or the phone button) |
-| Compass | `MAV_CMD_DO_START_MAG_CAL` (42424): all compasses, autosave | pick it up and turn it slowly so each side points down, until every compass shows done; then reboot |
-| Reboot autopilot | `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` (246), param1 = 1 | needed after a compass calibration |
+| Compass | `MAV_CMD_DO_START_MAG_CAL` (42424): all compasses, autosave | pick it up and turn it slowly so each side points down, until every compass shows done |
+| Reboot autopilot | `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` (246), param1 = 1 | sent by itself 2 s after a level, IMU or compass calibration that worked (Jon, 2026-12-17); the row is there to do it by hand |
 | Cancel | compass: `MAV_CMD_DO_CANCEL_MAG_CAL` (42426) | ArduPilot has no IMU-calibration cancel: it ends at the next reboot |
 
 ## Safety
@@ -17,6 +17,10 @@ Started from the HDMI menu (**Calibration** page, both Solo-NG and stock SoloLin
   calibration, the controller stops showing it as running. The HDMI menu only opens while disarmed anyway.
 - Calibration never touches the stick link (RC override keeps running in Solo-NG mode; stock sends the sticks as
   usual).
+
+- The HDMI menu closes after `MENU_IDLE_S` (2 minutes) without a button, but not while a calibration runs: menu.py then says
+  `alive busy` instead of `alive`, and `alive restart` while the autopilot restarts (no telemetry for a while is fine then).
+  Closed by hand in the middle, it opens on the Calibration page again.
 
 ## How it fits together
 

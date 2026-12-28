@@ -21,12 +21,36 @@ import time
 
 STEPS = ["Connect to the controller", "Look for the Solo", "Open Solo 4", "Install on the controller",
          "Tidy up the Solo", "Restart and check", "Flash the camera"]
-WANT = "4.0.0"
+WANT = "4.0.0"                       # oldest Open Solo that Solo-NG runs on; never downgrade a newer one
+
+
+def new_enough(v):
+    """True if Open Solo version v ('4.0.0', '4.1.0', ...) is WANT or later."""
+    def nums(s):
+        try:
+            return [int(p) for p in s.strip().split('-')[0].split('.')]
+        except ValueError:
+            return []
+    have = nums(v or '')
+    return bool(have) and have >= nums(WANT)
 MARK = "/home/root/.solo-ng-setup"        # gone after a clean install: tells old from new
 TMP = "/log/solo-ng-install"
 FLASH_LOG = "/log/solo-ng-full-install.log"
 PAIR = ("Pair the two: hold the Pair button under the Solo for 5 seconds, "
         "then A + B on the controller for 3 seconds.")
+# The Solo updates its Cube at its first start on Open Solo. Seen on a real Solo: pairing worked during that, but the
+# controller only saw the Solo after the Solo had been restarted.
+# On some Solos, mostly ones that were never updated, the lights never stop (Jon, 2026-12-27): the Cube stays in its
+# bootloader until the Solo is switched off and on. 10 minutes is what Solo Web Utility's manual says too.
+LIGHTS = ("The Solo is now updating its flight controller: its arm lights change colour for a few minutes. "
+          "Leave it switched on.\n\n"
+          "1.  Wait until the arm lights have stopped changing colour. On some Solos, mostly ones that were never updated "
+          "before, they never stop: if they still change after 10 full minutes, switch the Solo off, wait 5 seconds and "
+          "switch it on again.\n"
+          "2.  Hold the Pair button under the Solo for 5 seconds, then A + B on the controller for 3 seconds.\n"
+          "3.  Not connected a minute later? Switch the Solo off and on, but not while its lights change colour, "
+          "unless the 10 minutes are over.\n\n"
+          "If the controller switches itself off while it waits, switch it on again.")
 
 # What the controller can be set up for: answer -> (button, VEHICLE on the controller, what it means).
 MODES = [
@@ -374,6 +398,7 @@ class Setup(CameraSteps):
         self.full_deploy = full_deploy        # puts Solo Web Utility and the images on the Solo
         self.restart, self.sleep, self.clock = restart, sleep, clock
         self.ssid = None
+        self.old_utility = False              # the newest Solo Web Utility could not be put on
         self.color = ""
         self.card5 = False
 
@@ -457,7 +482,7 @@ class Setup(CameraSteps):
         if flies == "solo":
             sv = self.look_at_solo()
         ui.step(2)
-        if (sv and sv != WANT) or cv != WANT:
+        if (sv and not new_enough(sv)) or not new_enough(cv):
             self.open_solo(sv, cv)
         ui.step(3)
         self.install_controller(flies)
@@ -468,6 +493,8 @@ class Setup(CameraSteps):
             self.tidy_solo()
         ui.step(5)
         self.finish(flies)
+        if sv and not new_enough(sv) and self.restart:
+            self.newest_utility()
         ui.step(6)
         if self.camera == "yes":
             self.flash_camera()
@@ -508,7 +535,7 @@ class Setup(CameraSteps):
             raise Stop("The device at 10.1.1.1 is not a 3DR Solo controller. Nothing was changed.")
         rc, out = self.sh("controller", "sed -n 's/^ssid=//p' /etc/hostapd.conf | head -n 1")
         self.ssid = out.strip() if rc == 0 and out.strip().startswith("SoloLink") else None
-        if v == WANT:
+        if new_enough(v):
             self.wait_screen()         # an earlier update may still be finishing
         return v
 
@@ -520,7 +547,7 @@ class Setup(CameraSteps):
             return "camera"
         if self.wait_for(lambda: self.link.up("solo"), 0.3, 4):
             return "solo"
-        if cv == WANT:
+        if new_enough(cv):
             self.ui.say("No Solo is connected. The controller has Open Solo 4 already, so the Solo is not needed now.")
             return "camera"
         if self.mode == "both":
@@ -555,14 +582,14 @@ class Setup(CameraSteps):
         armed, self.color = self.cube()
         if armed == "1":
             raise Stop("The Solo is ARMED. Disarm it, take the props off and run this again. Nothing was changed.")
-        if v == WANT:
+        if new_enough(v):
             self.wait_cube()
         return v
 
     # ---------------------------------------------------------------- Open Solo 4
     def open_solo(self, sv, cv):
         ui = self.ui
-        pair = bool(sv) and sv != WANT
+        pair = bool(sv) and not new_enough(sv)
         if pair and not self.color:
             a = ui.ask("Which Cube is in the Solo?",
                        "The Cube is the flight controller under the battery. The original is black. "
@@ -665,7 +692,7 @@ class Setup(CameraSteps):
                 return False
             self.link.login(dev, ask=False)
             rc, out = self.link.run(dev, "[ -e %s ] && echo OLD; sed -n 1p /VERSION" % MARK, timeout=15)
-            return rc == 0 and out.split() == [WANT]
+            return rc == 0 and len(out.split()) == 1 and new_enough(out.split()[0])
         except LinkError:
             return False
 
@@ -699,7 +726,8 @@ class Setup(CameraSteps):
         if not has_solo:
             return
 
-        ui.notice(PAIR + "\n\nPlease do it now: without a Solo the controller switches itself off after 10 minutes. "
+        ui.notice(LIGHTS if pair else
+                  PAIR + "\n\nPlease do it now: without a Solo the controller switches itself off after 10 minutes. "
                   "If it doesn't work at once, wait a minute and try again.")
         ui.say("Waiting for the Solo...")
 
@@ -716,12 +744,17 @@ class Setup(CameraSteps):
             self.wait_cube()
 
     def wait_screen(self):
-        """The first start on Open Solo 4 writes the controller's screen firmware. A restart then could ruin it."""
-        said = [False]
+        """The first start on Open Solo 4 writes the controller's screen firmware. A restart then could ruin it.
+        Any screen firmware from 4.0.0 on will do: "OpenSolo-4.0.0", "4.1.0", "4.1.0-ng1"."""
+        said, seen = [False], [""]
 
         def screen():
             try:
-                if "4.0.0" in self.link.run("controller", "cat /STM_VERSION", timeout=15)[1]:
+                v = self.link.run("controller", "cat /STM_VERSION", timeout=15)[1].strip()
+                if v != seen[0]:
+                    seen[0] = v
+                    self.ui.log("screen firmware: " + v)
+                if new_enough(v.replace("OpenSolo-", "", 1)):
                     return True
             except LinkError:
                 self.link.join(self.ssid)
@@ -730,7 +763,8 @@ class Setup(CameraSteps):
                 self.ui.say("The controller is finishing its screen firmware, leave it on...")
             return False
         if not self.wait_for(screen, 12, 10):
-            raise Stop("The controller's screen firmware is not up to date yet. Leave it on, then run this again.")
+            raise Stop("The controller's screen firmware is not up to date yet (it reports %s). Leave it on, then run this again."
+                       % (seen[0] or "nothing"))
 
     def wait_cube(self):
         """A Solo that came from 3DR's own software updates its Cube after the first start."""
@@ -750,7 +784,8 @@ class Setup(CameraSteps):
             if "WAITING" in out and not said[0]:
                 said[0] = True
                 self.ui.say("The Solo is updating its flight controller. Leave it on: it restarts once more and its "
-                            "lights change colours for a few minutes.")
+                            "lights change colours for a few minutes. If they still do after 10 full minutes, switch the "
+                            "Solo off, wait 5 seconds and switch it on again.")
             return "CLEAR" in out
         ok = self.wait_for(done, 30, 10)
         if gave_up[0] or not ok:
@@ -846,6 +881,21 @@ class Setup(CameraSteps):
                     "echo camera > %s/etc/last-boot; sync) >/dev/null 2>&1 </dev/null &" % BASE)
         if flies == "solo" and not self.wait_for(lambda: self.link.up("solo"), 4, 8):
             raise Stop("Everything is installed and the controller works, but the Solo has not connected yet. " + PAIR)
+
+
+    def newest_utility(self):
+        """Open Solo's image has a Solo Web Utility in it; the controller carries the newest one."""
+        self.ui.say("Installing the newest Solo Web Utility on the Solo...")
+
+        def done():
+            try:
+                rc, out = self.link.run("controller", "python %s/bin/drone_pkg.py install" % BASE, timeout=700)
+            except LinkError:
+                self.link.join(self.ssid)
+                return False
+            self.ui.log("newest utility: %s %s" % (rc, last(out)))
+            return rc == 0
+        self.old_utility = not self.wait_for(done, 5, 15)      # it needs telemetry: the Solo has just started
 
 
 def last(out):

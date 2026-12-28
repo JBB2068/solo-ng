@@ -81,16 +81,15 @@ start_radio() {
         echo "ath9k card queues -> $UPLINK_HWQLEN frames ($ATH)"
     fi
     # -Q: kernel 3.10 has no PACKET_QDISC_BYPASS. Above video / OSD / DVR priority.
-    nice -n ${RC_NICE_LEVEL:--10} $BASE/bin/wfb_tx -Q -K $KEY -i $LINK_ID -p $MAV_TX_RADIO_PORT -u $MAV_UPLINK_PORT \
-        -k $MAV_FEC_K -n $MAV_FEC_N -M $MAV_MCS -B $MAV_BW -G long -l 1000 \
-        $WLAN_IF >>$LOG_DIR/wfb_tx-mav.log 2>&1 &
-    echo $! > /var/run/solo-openipc-wfb_tx-mav.pid
-    echo "wfb_tx mav pid $!"
-    $BASE/bin/wfb_rx -K $KEY -i $LINK_ID -p $MAV_RX_RADIO_PORT \
-        -c 127.0.0.1 -u $MAV_DOWNLINK_PORT -l 1000 \
-        $WLAN_IF >>$LOG_DIR/wfb_rx-mav.log 2>&1 &
-    echo $! > /var/run/solo-openipc-wfb_rx-mav.pid
-    echo "wfb_rx mav pid $!"
+    # run_logged (lib.sh): the log goes through a pipe, so a busy flash never holds wfb_tx.
+    run_logged /var/run/solo-openipc-wfb_tx-mav.pid $LOG_DIR/wfb_tx-mav.log \
+        nice -n ${RC_NICE_LEVEL:--10} $BASE/bin/wfb_tx -Q -K $KEY -i $LINK_ID -p $MAV_TX_RADIO_PORT -u $MAV_UPLINK_PORT \
+        -k $MAV_FEC_K -n $MAV_FEC_N -M $MAV_MCS -B $MAV_BW -G long -l 1000 $WLAN_IF
+    echo "wfb_tx mav pid $RUN_PID"
+    run_logged /var/run/solo-openipc-wfb_rx-mav.pid $LOG_DIR/wfb_rx-mav.log \
+        $BASE/bin/wfb_rx -K $KEY -i $LINK_ID -p $MAV_RX_RADIO_PORT \
+        -c 127.0.0.1 -u $MAV_DOWNLINK_PORT -l 1000 $WLAN_IF
+    echo "wfb_rx mav pid $RUN_PID"
     # OpenIPC camera: its IP tunnel (camera 10.5.0.10), for SSH / web to the camera.
     # Best effort: the sticks never depend on it.
     if [ -e $CAMERA_FLAG ] && [ "${TUNNEL:-0}" = 1 ]; then
@@ -116,18 +115,15 @@ start_tunnel() {
         mknod /dev/net/tun c 10 200 || return 1
     fi
     [ -x $BASE/bin/wfb_tun ] || { echo "no $BASE/bin/wfb_tun"; return 1; }
-    $BASE/bin/wfb_tx -Q -K $KEY -i $LINK_ID -p $TUN_TX_RADIO_PORT -u $TUN_UDP_OUT \
-        -k $MAV_FEC_K -n $MAV_FEC_N -M $MAV_MCS -B $MAV_BW -G long -l 1000 \
-        $WLAN_IF >>$LOG_DIR/wfb_tx-tun.log 2>&1 &
-    echo $! > /var/run/solo-openipc-wfb_tx-tun.pid
-    $BASE/bin/wfb_rx -K $KEY -i $LINK_ID -p $TUN_RX_RADIO_PORT \
-        -c 127.0.0.1 -u $TUN_UDP_IN -l 1000 \
-        $WLAN_IF >>$LOG_DIR/wfb_rx-tun.log 2>&1 &
-    echo $! > /var/run/solo-openipc-wfb_rx-tun.pid
-    $BASE/bin/wfb_tun -a $TUN_ADDR -c 127.0.0.1 -u $TUN_UDP_OUT -l $TUN_UDP_IN \
-        >>$LOG_DIR/wfb_tun.log 2>&1 &
-    echo $! > /var/run/solo-openipc-wfb_tun.pid
-    echo "tunnel $TUN_ADDR pid $! (radio ports tx $TUN_TX_RADIO_PORT, rx $TUN_RX_RADIO_PORT)"
+    run_logged /var/run/solo-openipc-wfb_tx-tun.pid $LOG_DIR/wfb_tx-tun.log \
+        $BASE/bin/wfb_tx -Q -K $KEY -i $LINK_ID -p $TUN_TX_RADIO_PORT -u $TUN_UDP_OUT \
+        -k $MAV_FEC_K -n $MAV_FEC_N -M $MAV_MCS -B $MAV_BW -G long -l 1000 $WLAN_IF
+    run_logged /var/run/solo-openipc-wfb_rx-tun.pid $LOG_DIR/wfb_rx-tun.log \
+        $BASE/bin/wfb_rx -K $KEY -i $LINK_ID -p $TUN_RX_RADIO_PORT \
+        -c 127.0.0.1 -u $TUN_UDP_IN -l 1000 $WLAN_IF
+    run_logged /var/run/solo-openipc-wfb_tun.pid $LOG_DIR/wfb_tun.log \
+        $BASE/bin/wfb_tun -a $TUN_ADDR -c 127.0.0.1 -u $TUN_UDP_OUT -l $TUN_UDP_IN
+    echo "tunnel $TUN_ADDR pid $RUN_PID (radio ports tx $TUN_TX_RADIO_PORT, rx $TUN_RX_RADIO_PORT)"
 }
 
 if [ $RADIO_ONLY = 1 ]; then
@@ -187,6 +183,24 @@ fi
 
 # 3. The bridge, restarted if it dies.
 touch /var/run/solo-openipc-rc.run
+# 3a. The sticks themselves: bin/rc_tx (C, real-time priority, never touches storage;
+#     build/rc_tx) when RC_SENDER=c. It owns RC_IN_PORT, sends the overrides and passes
+#     each stick frame to rc_bridge.py on RC_FWD_PORT; the bridge sends it the channel plan
+#     on RC_CTL_PORT. RC_SENDER=python: the bridge sends them itself, as before 2026-12-18.
+rm -f /var/run/solo-openipc-rctx.run
+if [ "${RC_SENDER:-c}" = c ] && [ -x $BASE/bin/rc_tx ]; then
+    touch /var/run/solo-openipc-rctx.run
+    (
+        while [ -e /var/run/solo-openipc-rc.run ]; do
+            $BASE/bin/rc_tx --in $RC_IN_PORT --out $MAV_UPLINK_PORT --fwd ${RC_FWD_PORT:-15007} \
+                --ctl ${RC_CTL_PORT:-15008} --prio ${RC_TX_PRIO:-40} >>$LOG_DIR/rc_tx.log 2>&1
+            [ -e /var/run/solo-openipc-rc.run ] && { echo "rc_tx exited, restarting"; usleep 200000; }
+        done
+    ) &
+    echo $! > /var/run/solo-openipc-rctx.pid
+    echo "rc_tx loop pid $!"
+fi
+
 (
     while [ -e /var/run/solo-openipc-rc.run ]; do
         nice -n ${RC_NICE_LEVEL:--10} python $BASE/bin/rc_bridge.py >>$LOG_DIR/rc_bridge.log 2>&1

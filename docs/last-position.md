@@ -4,7 +4,7 @@ The controller keeps the drone's last GPS position in
 `/log/solo-openipc/last-position.json`, so it survives power-off and reinstalls.
 
 ## Where it is shown
-- **Phone page** (http://10.1.1.1/): "Last known position", right under Status:
+- **Phone page** (http://10.1.1.1/controller): "Last known position", right under Status:
   latitude/longitude, altitude, when it was recorded, GPS fix and satellites, and an
   **Open in Google Maps** button (`https://maps.google.com/?q=lat,lon`).
   "No position recorded yet" until the first fix.

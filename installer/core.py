@@ -36,12 +36,12 @@ _KEY = ("\n\nOpenIPC uses the radio key that OpenIPC cameras come with, which is
 DONE = {      # by the owner's choice (engine.MODES)
     "solo": "Solo-NG is installed on the controller, set up for the Solo.\n\n"
             "It starts as a normal Solo controller. OpenIPC is off; to use an OpenIPC camera later, fit the "
-            "5 GHz card and change the power-on mode on the settings page (http://10.1.1.1/)." + _CHECK,
+            "5 GHz card and change the power-on mode on the settings page (http://10.1.1.1/controller)." + _CHECK,
     "camera": "Solo-NG is installed on the controller, set up for an OpenIPC camera.\n\n"
               "At power-on it goes straight into OpenIPC 5 GHz mode." + _KEY + _CHECK,
     "both": "Solo-NG is installed on the controller, set up for the Solo and an OpenIPC camera.\n\n"
             "At power-on the controller's screen asks: A = Solo, B = OpenIPC camera. With no answer it "
-            "starts the one used last time. You can change this on the settings page (http://10.1.1.1/)."
+            "starts the one used last time. You can change this on the settings page (http://10.1.1.1/controller)."
             + _KEY + _CHECK,
     engine.FLASH: "The software on the controller was left as it is.",
 }
@@ -56,6 +56,11 @@ CAMERA = {
              "Its transmit power is set low for the bench: raise it on the HDMI menu's camera page before you fly.",
     "skipped": "\n\nThe camera was not flashed. To do it later, run this setup again and choose your camera.",
 }
+OLD_UTILITY = ("\nOpen Solo 4 is on the Solo, but the newest Solo Web Utility is not. With both switched on, open "
+               "http://10.1.1.1/controller and press Update there.")
+PAGE = "http://10.1.1.1/"
+NO_PAGE = ("The controller does not answer. Switch it on, connect this %(pc)s to its Wi-Fi (SoloLink_...) and click the "
+           "button again.")
 CARD = ("\n\nThis controller has the original 2.4 GHz Wi-Fi card. An OpenIPC camera needs the 5 GHz card "
         "(WLE200NX). Fit it and switch on: nothing has to be installed again.")
 
@@ -115,6 +120,19 @@ class Tell(object):
     def flush(self): pass
 
 
+def open_page(wifi, ssid, tries=10, wait=3):
+    """Opens the controller's page in the normal browser. The setup has put the computer back on its own Wi-Fi by now."""
+    import time
+    import webbrowser
+    for i in range(tries):
+        if link.port_open(link.HOST["controller"], 80):
+            return webbrowser.open(PAGE)
+        if i % 4 == 0:
+            wifi.join(ssid)
+        time.sleep(wait)
+    return False
+
+
 def real_setup(ui, wifi=None, cameras=True):
     """Everything on the real devices; returns the closing text."""
     util = utility()
@@ -150,9 +168,13 @@ def real_setup(ui, wifi=None, cameras=True):
     finally:
         con.close()
         shutil.rmtree(tmp, ignore_errors=True)
+    if mode in ("solo", "both"):             # with a camera only, the controller's Wi-Fi is off
+        ui.page = lambda: open_page(con.wifi, s.ssid)
     text = DONE[mode]
     if mode in ("solo", "both") and flies == "camera":
         text += NO_SOLO + engine.PAIR
+    if s.old_utility:
+        text += OLD_UTILITY
     if ui.new_cube:
         text += CALIBRATE
     if s.cam_note in CAMERA:

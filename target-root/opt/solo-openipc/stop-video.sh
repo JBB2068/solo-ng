@@ -62,8 +62,12 @@ ip addr show wlan0-ap 2>/dev/null | grep -q 'inet 10.1.1.1/' || {
 ip link set wlan0-ap up
 [ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart
 
-# Undo start-video.sh's loopback exemption (all copies).
-if command -v iptables >/dev/null; then
+# Undo start-video.sh's loopback exemption (all copies), but not for settings mode:
+# rc_bridge.py (re)started there (menu Save = settings-mode.sh apply) would connect to
+# the stm32 daemon's button / input ports from 10.1.1.1 instead of 127.0.0.1, and
+# once camera mode takes 10.1.1.1 away those connections go silently dead: no
+# camera button, presets or menu until a restart (2026-12-18).
+if command -v iptables >/dev/null && [ ! -e "$SETTINGS_FLAG" ]; then
     while iptables -t nat -D POSTROUTING -o lo -j RETURN 2>/dev/null; do :; done
 fi
 # Check the AP really beacons (WLE200NX: stock hostapd stalls in its channel scan).

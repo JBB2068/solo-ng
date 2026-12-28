@@ -34,7 +34,7 @@ the switching.
 
 ## Changing it
 
-- **From Solo mode:** the SoloLink Wi-Fi is up. Open `http://10.1.1.1/`, pick the vehicle and press **Save (next
+- **From Solo mode:** the SoloLink Wi-Fi is up. Open `http://10.1.1.1/controller`, pick the vehicle and press **Save (next
   power-on)** or **Save and switch now**.
 - **From camera mode:** hold **Preset 1 + Preset 2** for 3 s (settings mode: video pauses, the Wi-Fi comes back), then
   use the page the same way. "Save and switch now" to the Solo is refused while the vehicle is armed.

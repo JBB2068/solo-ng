@@ -1,0 +1,5 @@
+Unchanged copies from Solo Web Utility: param_mgr.py, presets.py, param_reset.py, calib_mgr.py,
+cockpit_mgr.py, controller_mgr.py, auth.py, version_mgr.py
+(github.com/JBB2068/SoloWebUtility, commit 799d000).
+bin/param_server.py, bin/cockpit_server.py and bin/site_server.py run them on the controller. Update them together;
+don't edit them here.

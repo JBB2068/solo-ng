@@ -76,6 +76,7 @@ static const char *opt_settings = "/log/hdmi_osd/settings.conf"; /* live setting
 static int set_enabled = 1;                 /* settings.conf enabled= */
 static int set_messages = 1;                /* settings.conf messages= (autopilot messages bar) */
 static int set_msg_secs = 8;                /* settings.conf msg_secs= (how long a message stays) */
+static int set_link = 1;                    /* OSD_LINK: the Solo's Wi-Fi link panel (stock Solo mode) */
 static const char *opt_cable = "/sys/devices/soc0/soc.1/20e0000.hdmi_video/cable_state";
 static int opt_imperial = 0;
 /* units: distance/altitude/climb in feet; speed 0 m/s, 1 km/h, 2 mph, 3 kn.
@@ -86,6 +87,9 @@ static int opt_batt_cells = 0;              /* OSD_BATT_CELLS: 0 = from the volt
 static int opt_nopanel = 0;                 /* OSD_BG=none: text only, no panels */
 static const char *opt_wfb_log = NULL;      /* Solo-NG: wfb_rx -l log for the link panel */
 static const char *opt_splash = NULL;       /* Solo-NG: raw RGB565 image shown while no video */
+static int opt_hold = 0;                    /* Solo lost: keep the last picture and values, marked as old */
+static const char *opt_irq_file = "/proc/interrupts";
+static double video_lost = 0;               /* opt_hold: since when no new picture came (0 = it runs) */
 static int opt_demo = 0;
 static int opt_hz = 5;
 static int opt_cpu_limit = 10;              /* percent of one core */
@@ -133,11 +137,15 @@ typedef struct {
     int was_armed;
     /* extras */
     int rec; char res[16]; int rec_secs; double rec_start; char msg[64];
+    double t_own_cam;                      /* camera state from this controller's own programs */
     /* newest autopilot STATUSTEXT */
     char stxt[51]; int stxt_sev; double t_stxt;
     /* Solo-NG: video link from the wfb_rx log */
     int rssi, have_rssi, fec, lost; double t_link;
     char fecr[16]; double t_fecr;          /* camera video FEC k/n (bin/fec_ctl.py extras "fecr=") */
+    /* stock Solo mode: the controller's Wi-Fi link to the Solo (bin/stock_menu.py extras
+       "wifi=signal,rate,retry,lost" or "wifi=none") */
+    int wsig, wrate, wretry, wlost, wnone; double t_wifi;
 } state_t;
 
 static state_t st;
@@ -301,11 +309,12 @@ static void mav_feed(const uint8_t *d, int len)
 #define MENU_ROWS 11
 #define MENU_TIMEOUT 3.0
 typedef struct { char flags[8], label[48], value[40]; } menu_row_t;
-static struct {
+typedef struct {
     double t;                 /* last message, 0 = hidden */
     char title[48], right[24], hint[96], status[80]; char scol;
     int n; menu_row_t row[MENU_ROWS];
-} mn;
+} menu_t;
+static menu_t mn, mn_drawn;   /* to show; as it was last drawn */
 static int menu_dirty;        /* a new menu message: redraw now */
 static int menu_alpha;        /* menu on screen: plane opacity raised to MENU_ALPHA (key mode) */
 #define MENU_ALPHA 235
@@ -340,8 +349,10 @@ static void menu_feed(char *s)
 
 static int menu_visible(double t) { return mn.t > 0 && t - mn.t < MENU_TIMEOUT; }
 
-/* extras: "rec=1;res=4K;rect=222;msg=text" */
-static void extras_feed(char *s)
+/* extras: "rec=1;res=4K;rect=222;msg=text". own: from a program on this controller. The Cockpit runs
+   here (bin/cockpit_server.py) while the Utility on the Solo keeps sending its own idea of the camera,
+   which doesn't know what was pressed here: then that part of it is left out. */
+static void extras_feed(char *s, int own)
 {
     if (!strncmp(s, "MENU", 4) && (s[4] == 0 || s[4] == '\n')) { menu_feed(s); return; }
     char *save = NULL;
@@ -351,10 +362,20 @@ static void extras_feed(char *s)
         if (!eq) continue;
         *eq = 0;
         const char *k = kv, *v = eq + 1;
+        if (!strcmp(k, "wifi")) {               /* not a camera key either */
+            st.wnone = !strcmp(v, "none");
+            if (st.wnone || sscanf(v, "%d,%d,%d,%d", &st.wsig, &st.wrate, &st.wretry, &st.wlost) == 4)
+                st.t_wifi = now_s();
+            continue;
+        }
         if (!strcmp(k, "fecr")) {               /* not a camera key: keeps t_extra alone */
             snprintf(st.fecr, sizeof(st.fecr), "%s", v);
             st.t_fecr = now_s();
             continue;
+        }
+        if (!strcmp(k, "rec") || !strcmp(k, "res") || !strcmp(k, "rect")) {
+            if (own) st.t_own_cam = now_s();
+            else if (st.t_own_cam > 0 && now_s() - st.t_own_cam < 3) continue;
         }
         cam = 1;
         if (!strcmp(k, "rec")) {
@@ -452,7 +473,10 @@ static void demo_values(double t)
     st.heading = (int)(k * 6) % 360;
     st.home_lat = 375000000; st.home_lon = -1220000000; st.have_home = 1;
     st.lat = st.home_lat + (int32_t)(fmod(k, 60) * 120); st.lon = st.home_lon + (int32_t)(fmod(k, 60) * 90);
-    if (!opt_wfb_log) {
+    if (getenv("HDMI_OSD_DEMO_WIFI")) {       /* the Solo's Wi-Fi link panel instead */
+        st.wsig = -45 - (int)fmod(k, 40); st.wrate = st.wsig > -60 ? 144 : st.wsig > -72 ? 65 : 13;
+        st.wretry = (int)fmod(k, 40) / 2; st.wlost = (int)(k / 13) % 2; st.wnone = 0; st.t_wifi = t;
+    } else if (!opt_wfb_log) {
         st.have_rssi = 1; st.rssi = -48 - (int)fmod(k, 30); st.fec = (int)k % 4; st.lost = (int)(k / 13) % 2; st.t_link = t;
     }
     {   /* camera: recording 15 s of every 30 */
@@ -505,21 +529,40 @@ static float sd_rrect(float px, float py, float x0, float y0, float x1, float y1
     return sqrtf(ox * ox + oy * oy) + (in < 0 ? in : 0) - r;
 }
 
+/* the pixels a <= x < b of row y that are at least `in` inside the edge, corners left out: there the
+   distance need not be worked out (it was most of the cost of the menu's bars) */
+static void inner_span(int y, float x0, float y0, float x1, float y1, float r, float in, int *a, int *b)
+{
+    float m = y > y0 + r + in && y + 1 < y1 - r - in ? in : y > y0 + in && y + 1 < y1 - in ? r + in : -1;
+    *a = *b = 0;
+    if (m < 0) return;
+    *a = (int)ceilf(x0 + m) + 1;
+    *b = (int)floorf(x1 - m) - 1;
+    if (*b < *a) *a = *b = 0;
+}
+
 static void rrect(float x0, float y0, float x1, float y1, float r, col_t fill)
 {
-    for (int y = (int)y0 - 1; y <= (int)y1 + 1; y++)
+    int a, b;
+    for (int y = (int)y0 - 1; y <= (int)y1 + 1; y++) {
+        inner_span(y, x0, y0, x1, y1, r, 1, &a, &b);
         for (int x = (int)x0 - 1; x <= (int)x1 + 1; x++)
-            blend(x, y, fill, 0.5f - sd_rrect(x + 0.5f, y + 0.5f, x0, y0, x1, y1, r));
+            blend(x, y, fill, x >= a && x < b ? 1 : 0.5f - sd_rrect(x + 0.5f, y + 0.5f, x0, y0, x1, y1, r));
+    }
 }
 
 static void rrect_stroke(float x0, float y0, float x1, float y1, float r, float w, col_t c)
 {
-    for (int y = (int)y0 - 1; y <= (int)y1 + 1; y++)
+    int sa, sb;
+    for (int y = (int)y0 - 1; y <= (int)y1 + 1; y++) {
+        inner_span(y, x0, y0, x1, y1, r, w + 1, &sa, &sb);
         for (int x = (int)x0 - 1; x <= (int)x1 + 1; x++) {
+            if (x == sa && sb > sa) { x = sb - 1; continue; }      /* nothing of the line in here */
             float d = sd_rrect(x + 0.5f, y + 0.5f, x0, y0, x1, y1, r);
             float a = clampf(0.5f - d, 0, 1), b = clampf(0.5f + d + w, 0, 1);
             blend(x, y, c, a < b ? a : b);
         }
+    }
 }
 
 /* soft drop shadow under a panel, analytic */
@@ -831,11 +874,11 @@ static void draw_frame(double t)
     /* mode */
     grp(24, 22);
     Lpanel(24, 22, 224, 52, 26);
-    if (!link) {
+    if (!link && !(opt_hold && st.t_hb > 0)) {
         Lcircle(50, 48, 8, WARN);
         Ltext(70, 48, "NO TELEMETRY", &S16, WARN, 'l', 'm');
     } else {
-        col_t mc = !armed() ? GREY : mode_is_warning(st.custom_mode) ? WARN : GOOD;
+        col_t mc = !link ? BAD : !armed() ? GREY : mode_is_warning(st.custom_mode) ? WARN : GOOD;
         Lcircle(50, 48, 8, mc);
         Ltext(70, 48, mode_name(st.custom_mode), strlen(mode_name(st.custom_mode)) > 6 ? &S16 : &S22, WHITE, 'l', 'm');
         Ltext(232, 48, armed() ? "ARMED" : "DISARMED", &M14, DIM, 'r', 'm');
@@ -874,7 +917,9 @@ static void draw_frame(double t)
     int sys_ok = st.t_sys > 0;
     /* OSD_BATT_TYPE auto: the flight controller's percent, else a LiPo estimate from the
      * voltage; lipo / liion: always from the voltage with that chemistry's curve. */
-    if (t - st.t_sys > 5) g_cells_seen = 0;   /* telemetry gone: maybe a new pack next */
+    static int sys_gap = 0;
+    if (t - st.t_sys > 5) sys_gap = 1;        /* telemetry gone: maybe a new pack next */
+    if (sys_gap && (!opt_hold || t - st.t_sys <= 5)) sys_gap = g_cells_seen = 0;   /* held values: count stays until then */
     int use_fc = opt_batt_type == 0 && st.batt_pct >= 0;
     int est_pct = (sys_ok && !use_fc) ? est_batt_pct(st.volt) : -1;
     int bok = sys_ok && (use_fc || est_pct >= 0);
@@ -895,7 +940,31 @@ static void draw_frame(double t)
     }
 
     /* Solo-NG video link (wfb_rx): signal bars, best RSSI, FEC-recovered and lost packets/s */
-    int ng_link = opt_wfb_log || opt_demo;
+    int ng_link = opt_wfb_log || (opt_demo && !getenv("HDMI_OSD_DEMO_WIFI"));
+    /* stock Solo mode: the controller's Wi-Fi link to the Solo, same place (OSD_LINK=0 hides it) */
+    int wifi = !ng_link && set_link && t - st.t_wifi < 3;
+    if (wifi) {
+        grp(1256, 22);
+        Lpanel(956, 88, 300, 40, 20);
+        if (!st.wnone) {
+            int r = st.wsig, lit = r > -60 ? 4 : r > -70 ? 3 : r > -78 ? 2 : 1;
+            col_t rc = lit >= 3 ? GOOD : lit == 2 ? WARN : BAD;
+            for (int k = 0; k < 4; k++)
+                Lrrect(974 + k * 7, 117 - 5 - k * 4, 978 + k * 7, 117, 1, k < lit ? rc : C(255, 255, 255, 50));
+            snprintf(b, sizeof b, "%d", r);
+            float w2 = Ltext(1012, 108, b, &S16, WHITE, 'l', 'm');
+            w2 += Ltext(1012 + w2 + 4, 108, "dBm", &M13, DIM, 'l', 'm');
+            snprintf(b, sizeof b, "%d Mb", st.wrate);
+            Ltext(1012 + w2 + 16, 108, b, &M13, st.wrate < 20 ? WARN : DIM, 'l', 'm');
+            snprintf(b, sizeof b, "LOST %d", st.wlost);
+            float w3 = Ltext(1240, 108, b, &M13, st.wlost ? BAD : DIM, 'r', 'm');
+            snprintf(b, sizeof b, "RTY %d%%", st.wretry);
+            Ltext(1240 - w3 - 12, 108, b, &M13, st.wretry >= 50 ? BAD : st.wretry >= 25 ? WARN : DIM, 'r', 'm');
+        } else {
+            Lcircle(980, 108, 7, BAD);
+            Ltext(998, 108, "NO WI-FI LINK", &S16, BAD, 'l', 'm');
+        }
+    }
     if (ng_link) {
         grp(1256, 22);
         Lpanel(956, 88, 300, 40, 20);
@@ -923,7 +992,7 @@ static void draw_frame(double t)
        button). Solo-NG: under the video link panel (slot SL_REC2). */
     if (t - st.t_extra < 5 && (st.rec || st.res[0] || ng_link)) {
         grp(1256, 22);
-        float y = ng_link ? 154 : 108;
+        float y = ng_link || wifi ? 154 : 108;
         Lpanel(1096, y - 20, 160, 40, 20);
         if (st.rec) {
             if (((int)(t * 2)) & 1) Lcircle(1121, y, 7, BAD); else Lcircle(1121, y, 7, C(255, 72, 72, 120));
@@ -1008,7 +1077,17 @@ static void draw_frame(double t)
 
     /* message line from the utility */
     grp(640, 22);
-    if (t - st.t_extra < 5 && st.msg[0]) {
+    int tel_lost = opt_hold && st.t_hb > 0 && !link;
+    if (video_lost > 0 || tel_lost) {
+        /* held picture or values must never pass for live ones */
+        int s = (int)(t - (video_lost > 0 ? video_lost : st.t_hb));
+        const char *what = video_lost > 0 ? tel_lost || st.t_hb <= 0 ? "SIGNAL LOST" : "VIDEO LOST" : "TELEMETRY LOST";
+        if (s >= 3600) snprintf(b, sizeof b, "%s  %d:%02d:%02d", what, s / 3600, s / 60 % 60, s % 60);
+        else snprintf(b, sizeof b, "%s  %d:%02d", what, s / 60, s % 60);
+        int mw = (int)Ltext_width(&S22, b) + 48;
+        Lrrect(640 - mw / 2, 98, 640 + mw / 2, 144, 22, C(176, 24, 24, 255));
+        Ltext(640, 121, b, &S22, WHITE, 'm', 'm');
+    } else if (t - st.t_extra < 5 && st.msg[0]) {
         int mw = (int)Ltext_width(&S16, st.msg) + 40;
         if (mw > 580) mw = 580;
         Lpanel(640 - mw / 2, 100, mw, 40, 20);
@@ -1042,6 +1121,88 @@ static rect_t menu_rect(void)
     return r;
 }
 
+/* -v -v: how long each draw took, wall clock and this program's own CPU, to stderr */
+static double cpu_s(void)
+{
+    struct rusage ru;
+    getrusage(RUSAGE_SELF, &ru);
+    return ru.ru_utime.tv_sec + ru.ru_utime.tv_usec * 1e-6 + ru.ru_stime.tv_sec + ru.ru_stime.tv_usec * 1e-6;
+}
+
+/* Copies of the canvas in the menu's area, from which a menu step is put together: UNDER, the panels
+   below it as the last full draw left them; BLANK, the same with the menu's empty panel on top. */
+enum { UNDER, BLANK, NKEEP };
+static uint32_t *keep[NKEEP];
+static int keep_ok[NKEEP];
+static void keep_copy(int k, rect_t r, int save)
+{
+    if (!keep[k]) keep[k] = malloc((size_t)W * H * 4);
+    if (!keep[k]) return;
+    for (int y = r.y0; y < r.y1; y++) {
+        size_t o = (size_t)y * W + r.x0, n = (size_t)(r.x1 - r.x0) * 4;
+        memcpy((save ? keep[k] : cv) + o, (save ? cv : keep[k]) + o, n);
+    }
+    if (save) keep_ok[k] = 1;
+}
+
+static void fb_flush(rect_t r);
+static void draw_menu_row(int i, float x0, float x1, float y0, float y)
+{
+    const menu_row_t *r = &mn.row[i];
+    int sel = strchr(r->flags, 's') != NULL, ed = strchr(r->flags, 'e') != NULL;
+    int dim = strchr(r->flags, 'd') != NULL, act = strchr(r->flags, 'a') != NULL;
+    int chg = strchr(r->flags, 'c') != NULL;
+    float cy = y + MENU_RH / 2.0f;
+    if (sel) {
+        Lrrect(x0 + 10, y + 2, x1 - 10, y + MENU_RH - 2, 10, C(110, 196, 255, 70));
+        Lrrect_stroke(x0 + 10, y + 2, x1 - 10, y + MENU_RH - 2, 10, 1.5f, C(110, 196, 255, 200));
+    }
+    Ltext(x0 + 28, cy, r->label, &S16, dim ? GREY : WHITE, 'l', 'm');
+    float vx = x1 - 28;
+    if (act) {   /* submenu / action marker */
+        float ch[] = {vx - 7, cy - 6, vx, cy, vx - 7, cy + 6};
+        Lpoly(ch, 3, dim ? GREY : ACC);
+        vx -= 20;
+    }
+    if (r->value[0]) {
+        col_t vc = dim ? GREY : chg ? WARN : sel ? WHITE : ACC;
+        if (ed && sel && !dim) {   /* < value > */
+            float tr[] = {vx - 9, cy - 7, vx, cy, vx - 9, cy + 7};
+            Lpoly(tr, 3, ACC);
+            vx -= 18;
+            float w = Ltext(vx, cy, r->value, &S16, vc, 'r', 'm');
+            float tl[] = {vx - w - 9, cy - 7, vx - w - 18, cy, vx - w - 9, cy + 7};
+            Lpoly(tl, 3, ACC);
+        } else Ltext(vx, cy, r->value, &S16, vc, 'r', 'm');
+    }
+    if (i == 0 && strchr(r->flags, 'u')) { float up[] = {640 - 7, y0 + 60, 640, y0 + 54, 640 + 7, y0 + 60}; Lpoly(up, 3, DIM); }
+    if (i == mn.n - 1 && strchr(r->flags, 'v')) { float dn[] = {640 - 7, y + MENU_RH + 1, 640, y + MENU_RH + 7, 640 + 7, y + MENU_RH + 1}; Lpoly(dn, 3, DIM); }
+}
+
+/* The menu's rows are drawn again only where they changed, and only those bands go to the plane.
+   1 = done; 0 = more than rows changed (or nothing kept yet): draw it all. */
+static int draw_menu_step(void)
+{
+    if (!keep_ok[UNDER] || !keep_ok[BLANK] || mn.n != mn_drawn.n || mn.scol != mn_drawn.scol || strcmp(mn.title, mn_drawn.title)
+        || strcmp(mn.right, mn_drawn.right) || strcmp(mn.hint, mn_drawn.hint) || strcmp(mn.status, mn_drawn.status)) return 0;
+    for (int i = 0; i < mn.n; i++)
+        for (const char *c = "uv"; *c; c++)      /* the scroll arrows lie outside the rows */
+            if (!strchr(mn.row[i].flags, *c) != !strchr(mn_drawn.row[i].flags, *c)) return 0;
+    grp(640, 360);
+    float h = 64 + mn.n * MENU_RH + (mn.status[0] ? 38 : 0) + (mn.hint[0] ? 38 : 0) + 10;
+    float x0 = 640 - MENU_W / 2, y0 = 360 - h / 2, x1 = x0 + MENU_W;
+    for (int i = 0; i < mn.n; i++) {
+        if (!memcmp(&mn.row[i], &mn_drawn.row[i], sizeof mn.row[i])) continue;
+        float y = y0 + 64 + i * MENU_RH;
+        rect_t b = {(int)TX(x0 + 4), (int)ceilf(TY(y)), (int)TX(x1 - 4), (int)ceilf(TY(y + MENU_RH))};
+        keep_copy(BLANK, b, 0);
+        draw_menu_row(i, x0, x1, y0, y);
+        fb_flush(b);
+    }
+    mn_drawn = mn;
+    return 1;
+}
+
 static void draw_menu(void)
 {
     grp(640, 360);
@@ -1053,37 +1214,8 @@ static void draw_menu(void)
     Ltext(x0 + 24, y0 + 28, mn.title, &S20, WHITE, 'l', 'm');
     if (mn.right[0]) Ltext(x1 - 24, y0 + 28, mn.right, &M13, DIM, 'r', 'm');
     float y = y0 + 64;
-    for (int i = 0; i < mn.n; i++, y += MENU_RH) {
-        const menu_row_t *r = &mn.row[i];
-        int sel = strchr(r->flags, 's') != NULL, ed = strchr(r->flags, 'e') != NULL;
-        int dim = strchr(r->flags, 'd') != NULL, act = strchr(r->flags, 'a') != NULL;
-        int chg = strchr(r->flags, 'c') != NULL;
-        float cy = y + MENU_RH / 2.0f;
-        if (sel) {
-            Lrrect(x0 + 10, y + 2, x1 - 10, y + MENU_RH - 2, 10, C(110, 196, 255, 70));
-            Lrrect_stroke(x0 + 10, y + 2, x1 - 10, y + MENU_RH - 2, 10, 1.5f, C(110, 196, 255, 200));
-        }
-        Ltext(x0 + 28, cy, r->label, &S16, dim ? GREY : WHITE, 'l', 'm');
-        float vx = x1 - 28;
-        if (act) {   /* submenu / action marker */
-            float ch[] = {vx - 7, cy - 6, vx, cy, vx - 7, cy + 6};
-            Lpoly(ch, 3, dim ? GREY : ACC);
-            vx -= 20;
-        }
-        if (r->value[0]) {
-            col_t vc = dim ? GREY : chg ? WARN : sel ? WHITE : ACC;
-            if (ed && sel && !dim) {   /* < value > */
-                float tr[] = {vx - 9, cy - 7, vx, cy, vx - 9, cy + 7};
-                Lpoly(tr, 3, ACC);
-                vx -= 18;
-                float w = Ltext(vx, cy, r->value, &S16, vc, 'r', 'm');
-                float tl[] = {vx - w - 9, cy - 7, vx - w - 18, cy, vx - w - 9, cy + 7};
-                Lpoly(tl, 3, ACC);
-            } else Ltext(vx, cy, r->value, &S16, vc, 'r', 'm');
-        }
-        if (i == 0 && strchr(r->flags, 'u')) { float up[] = {640 - 7, y0 + 60, 640, y0 + 54, 640 + 7, y0 + 60}; Lpoly(up, 3, DIM); }
-        if (i == mn.n - 1 && strchr(r->flags, 'v')) { float dn[] = {640 - 7, y + MENU_RH + 1, 640, y + MENU_RH + 7, 640 + 7, y + MENU_RH + 1}; Lpoly(dn, 3, DIM); }
-    }
+    keep_copy(BLANK, menu_rect(), 1);
+    for (int i = 0; i < mn.n; i++, y += MENU_RH) draw_menu_row(i, x0, x1, y0, y);
     y += 8;
     if (mn.status[0]) {
         col_t sc = mn.scol == 'g' ? GOOD : mn.scol == 'w' ? WARN : mn.scol == 'b' ? BAD : WHITE;
@@ -1094,6 +1226,7 @@ static void draw_menu(void)
         Lfillrect(x0 + 20, y, x1 - 20, y + 1, C(255, 255, 255, 30));
         Ltext(640, y + 20, mn.hint, &M13, DIM, 'm', 'm');
     }
+    mn_drawn = mn;
 }
 
 /* ------------------------------------------------------------------ messages bar
@@ -1342,7 +1475,7 @@ static void load_splash(void)
 /* decoded-frame counter: VPU_CODEC_IRQ in /proc/interrupts (as osd.py) */
 static long vpu_irqs(void)
 {
-    FILE *f = fopen("/proc/interrupts", "r");
+    FILE *f = fopen(opt_irq_file, "r");
     char line[256];
     long v = -1;
     if (!f) return -1;
@@ -1486,6 +1619,7 @@ static int load_settings(void)   /* returns 1 if the text size changed */
     opt_dist_ft = opt_speed_u = -1;   /* empty OSD_*_UNIT = follow OSD_UNITS */
     opt_nopanel = 0;
     opt_batt_type = opt_batt_cells = 0;
+    set_link = 1;
     while (fgets(line, sizeof line, f)) {
         char k[32], v[64];
         if (sscanf(line, " %31[A-Za-z0-9_] = %63s", k, v) != 2) continue;
@@ -1506,6 +1640,7 @@ static int load_settings(void)   /* returns 1 if the text size changed */
             else if (!strcmp(n, "BATT_TYPE")) opt_batt_type = !strcmp(v, "lipo") ? 1 : !strcmp(v, "liion") ? 2 : 0;
             else if (!strcmp(n, "BATT_CELLS")) { opt_batt_cells = atoi(v); if (opt_batt_cells < 0 || opt_batt_cells > 14) opt_batt_cells = 0; }
             else if (!strcmp(n, "MESSAGES")) set_messages = atoi(v) != 0;
+            else if (!strcmp(n, "LINK")) set_link = atoi(v) != 0;
             else if (!strcmp(n, "BG")) {
                 /* panel shade (key mode): what the see-through part of a panel is mixed with */
                 static const struct { const char *n; int c[3]; } sh[] = {
@@ -1553,6 +1688,9 @@ static void usage(void)
         "  --once              draw one frame and exit\n"
         "  --wfb-log FILE      Solo-NG: video link panel from this wfb_rx -l log\n"
         "  --splash FILE       Solo-NG: raw RGB565 plane image shown while the VPU decodes nothing\n"
+        "  --hold              video gone after it ran: keep its last picture and the last values, with a\n"
+        "                      SIGNAL LOST label, instead of the splash\n"
+        "  --irq-file FILE     instead of /proc/interrupts (testing)\n"
         "  --demo              moving sample values instead of telemetry\n"
         "  --menu-file FILE    draw this settings-menu message (previews)\n"
         "  -v                  log to stderr\n");
@@ -1585,6 +1723,8 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--reassert")) opt_reassert = atoi(ARG);
         else if (!strcmp(a, "--wfb-log")) opt_wfb_log = ARG;
         else if (!strcmp(a, "--splash")) opt_splash = ARG;
+        else if (!strcmp(a, "--hold")) opt_hold = 1;
+        else if (!strcmp(a, "--irq-file")) opt_irq_file = ARG;
         else if (!strcmp(a, "--demo")) opt_demo = 1;
         else if (!strcmp(a, "--menu-file")) opt_menu_file = ARG;
         else if (!strcmp(a, "-v")) opt_verbose++;
@@ -1604,7 +1744,8 @@ int main(int argc, char **argv)
     load_settings();
     layout_slots();
     if (opt_fb) { if (fb_open() < 0) return 1; load_splash(); apply_alpha_mode(); fb_clear_all(); }
-    long irq_last = splash_px ? vpu_irqs() : -1;
+    long irq_last = splash_px || opt_hold ? vpu_irqs() : -1;
+    int had_video = 0;           /* opt_hold: there is a picture to keep */
     double irq_t = -10, irq_check = 0;
 
     int sfd = opt_sniff_port ? open_sniffer(opt_sniff_port) : -1;
@@ -1618,7 +1759,8 @@ int main(int argc, char **argv)
     }
     int menu_prev = 0;
     double period = 1.0 / opt_hz, next = now_s(), next_fast = 0, last_cpu_t = now_s(), last_assert = now_s();
-    double cpu0 = 0;
+    double cpu0 = cpu_s();       /* not the start-up work: it tripped the guard every time */
+    int cpu_menu = 0;            /* the menu was up at the last CPU check or since */
     int idle = 0;
     logmsg(LOG_INFO, "started (fb=%s sniff=%d udp=%d extras=%d)", opt_fb ? opt_fb : "none",
            opt_sniff_port, opt_udp_port, opt_extras_port);
@@ -1638,20 +1780,36 @@ int main(int argc, char **argv)
             for (int k = 0; k < np; k++) {
                 if (!(p[k].revents & POLLIN)) continue;
                 if (p[k].fd == sfd) read_sniffer(sfd);
-                else {
+                else for (int m = 0; m < 50; m++) {      /* all that wait: only the newest menu page is drawn */
                     char buf[2048];
-                    int n = recv(p[k].fd, buf, sizeof buf - 1, MSG_DONTWAIT);
-                    if (n <= 0) continue;
+                    struct sockaddr_in from = {0};
+                    socklen_t fl = sizeof from;
+                    int n = recvfrom(p[k].fd, buf, sizeof buf - 1, MSG_DONTWAIT, (struct sockaddr *)&from, &fl);
+                    if (n <= 0) break;
                     if (p[k].fd == ufd) mav_feed((uint8_t *)buf, n);
-                    else { buf[n] = 0; extras_feed(buf); }
+                    else { buf[n] = 0; extras_feed(buf, ntohl(from.sin_addr.s_addr) >> 24 == 127); }
                 }
             }
         } else if (!np && to > 0) {
             usleep(to * 1000);
         }
-        if (menu_dirty && !idle) next = now_s();   /* menu input: show it now, not at the next tick */
-
         t = now_s();
+        if (menu_dirty && !idle) {                 /* menu input: show it now, not at the next tick */
+            if (menu_prev && keep_ok[UNDER] && menu_visible(t) && t < next && !opt_test_pattern) {
+                double d0 = now_s(), dc0 = cpu_s();
+                rect_t mr = menu_rect();
+                if (!draw_menu_step()) {
+                    keep_copy(UNDER, mr, 0);
+                    draw_menu();
+                    fb_flush(mr);
+                }
+                menu_dirty = 0;
+                if (opt_ppm) write_ppm();
+                if (opt_verbose > 1) fprintf(stderr, "draw step %.1f ms, cpu %.1f ms\n", (now_s() - d0) * 1e3, (cpu_s() - dc0) * 1e3);
+                continue;
+            }
+            next = t;
+        }
         if (t < next && !opt_once) {
             if (stat_scrolling && !idle && t >= next_fast) {   /* scrolling message: only its bar */
                 next_fast = t + 1.0 / STAT_FAST_HZ;
@@ -1663,6 +1821,7 @@ int main(int argc, char **argv)
         next_fast = t + 1.0 / STAT_FAST_HZ;
         next += period;
         if (next < t) next = t + period;
+        if (menu_visible(t) && next < t + 0.5) next = t + 0.5;   /* the panels can wait a little for the menu */
 
         /* live settings, off switch, cable */
         if (load_settings()) {
@@ -1674,18 +1833,24 @@ int main(int argc, char **argv)
         }
         /* Solo-NG: splash while nothing is decoded, colour key over the video while it is */
         int full = 0;
-        if (splash_px && t >= irq_check) {
+        if ((splash_px || opt_hold) && t >= irq_check) {
             irq_check = t + 0.5;
             long irq = vpu_irqs();
-            if (irq != irq_last) { irq_last = irq; irq_t = t; }
+            if (irq != irq_last) { irq_last = irq; irq_t = t; had_video = 1; }
             int want = t - irq_t < 1.5;
-            if (want != vid_on) {
+            if (opt_hold && had_video) {
+                /* hdmiout leaves its last picture in the video plane: keep it uncovered */
+                if (!want != (video_lost > 0)) logmsg(LOG_INFO, "video %s", want ? "back" : "lost: last picture stays");
+                video_lost = want ? 0 : irq_t;
+                want = 1;
+            }
+            if (splash_px && want != vid_on) {
                 vid_on = want;
                 logmsg(LOG_INFO, "video %s", vid_on ? "on: colour key" : "off: splash");
                 full = 1;
             }
         }
-        int sig_lost = (splash_px && !vid_on) || (st.t_hb > 0 && t - st.t_hb >= 3);
+        int sig_lost = (splash_px && !vid_on) || video_lost > 0 || (st.t_hb > 0 && t - st.t_hb >= 3);
         int off = !set_enabled || (access(opt_disable_file, F_OK) == 0 && !sig_lost) || !hdmi_plugged();
         if (off) {
             if (!idle) {
@@ -1696,7 +1861,7 @@ int main(int argc, char **argv)
                 }
                 logmsg(LOG_INFO, "idle (disabled or HDMI unplugged)");
             }
-            idle = 1;
+            idle = 1; keep_ok[UNDER] = keep_ok[BLANK] = 0;
             stat_prev = (rect_t){0, 0, 0, 0}; stat_scrolling = 0;
             next = t + 1.0;
             continue;
@@ -1712,9 +1877,15 @@ int main(int argc, char **argv)
         /* settings menu: its area is cleared and pushed while it shows and once after */
         int mv = menu_visible(t);
         rect_t mr = menu_rect();
-        if (mv != menu_prev) { menu_alpha = mv; apply_alpha_mode(); last_assert = t; }
+        if (mv != menu_prev) {
+            menu_alpha = mv; apply_alpha_mode(); last_assert = t;
+            setpriority(PRIO_PROCESS, 0, mv ? 0 : 10);      /* someone is waiting for the menu */
+            keep_ok[UNDER] = keep_ok[BLANK] = 0;
+        }
 
         /* draw */
+        double d0 = now_s(), dc0 = cpu_s();
+        int was_dirty = menu_dirty;
         for (int k = 0; k < NSLOT; k++)
             for (int y = slot[k].y0; y < slot[k].y1; y++) memset(cv + y * W + slot[k].x0, 0, (slot[k].x1 - slot[k].x0) * 4);
         if (mv || menu_prev)
@@ -1722,6 +1893,7 @@ int main(int argc, char **argv)
         if (opt_test_pattern) { memset(cv, 0, W * H * 4); draw_test_pattern(); }
         else draw_frame(t);
         if (mv && !opt_test_pattern) {
+            keep_copy(UNDER, mr, 1);
             draw_menu();
             stat_prev = (rect_t){0, 0, 0, 0};   /* the bar sat inside the cleared menu area */
             stat_scrolling = 0;
@@ -1739,17 +1911,22 @@ int main(int argc, char **argv)
             if (!mv) stat_redraw(t);
         }
         menu_prev = mv;
+        if (mv) cpu_menu = 1;
         menu_dirty = 0;
+        if (opt_verbose > 1) fprintf(stderr, "draw%s %.1f ms, cpu %.1f ms\n", was_dirty ? " menu" : "", (now_s() - d0) * 1e3, (cpu_s() - dc0) * 1e3);
         if (opt_ppm) write_ppm();
         if (opt_once) break;
 
         /* CPU guard */
         if (t - last_cpu_t > 10) {
-            struct rusage ru;
-            getrusage(RUSAGE_SELF, &ru);
-            double cpu = ru.ru_utime.tv_sec + ru.ru_utime.tv_usec * 1e-6 + ru.ru_stime.tv_sec + ru.ru_stime.tv_usec * 1e-6;
+            double cpu = cpu_s();
             double pct = (cpu - cpu0) / (t - last_cpu_t) * 100;
-            if (pct > opt_cpu_limit && period < 2) {
+            if (menu_visible(t) || cpu_menu) {
+                cpu_menu = menu_visible(t);      /* the menu's work says nothing about the panels */
+            } else if (pct < opt_cpu_limit / 2.0 && period > 1.0 / opt_hz * 1.5) {
+                period /= 2;
+                logmsg(LOG_INFO, "CPU %.1f%%: redraw every %.2f s again", pct, period);
+            } else if (pct > opt_cpu_limit && period < 2) {
                 period *= 2;
                 logmsg(LOG_WARNING, "CPU %.1f%% > %d%%: redraw every %.2f s", pct, opt_cpu_limit, period);
             } else if (opt_verbose) {

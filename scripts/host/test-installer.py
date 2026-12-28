@@ -29,10 +29,12 @@ class World(object):
     def __init__(self, ctrl="4.0.0", solo="4.0.0", answers=(), **k):
         self.t = 0
         self.v = {"controller": ctrl, "solo": solo}
-        self.pix, self.board, self.armed, self.stm = "4.7.3", "black", "0", "4.0.0"
+        self.pix, self.board, self.armed = "4.7.3", "black", "0"
+        self.stm = None               # /STM_VERSION; None: the one that comes with the controller's Open Solo
         self.card5, self.pending, self.pair_at, self.joined = False, 0, None, True
         self.flash_rc, self.arrives, self.bad_md5, self.drop = 0, None, 0, None
         self.no_ng = self.old_ng = False
+        self.utility = True
         self.last_boot, self.slow = "solo", 70
         self.no_return, self.flash_log, self.flash_at = False, [], None
         self.__dict__.update(k)
@@ -125,7 +127,12 @@ class World(object):
         elif "STM_VERSION" in cmd:
             if self.stm == "writing":
                 self.stm = self.t + 120
-            return 0, "4.0.0\n" if self.stm == "4.0.0" or self.t > self.stm else "1.2\n"
+            if isinstance(self.stm, str):
+                return 0, self.stm + "\n" if self.stm else ""
+            if self.stm and self.t <= self.stm:
+                return 0, "0.6.14\n"
+            v = self.v["controller"]          # as on real controllers: "OpenSolo-4.0.0", but "4.1.0"
+            return 0, ("OpenSolo-" if v == "4.0.0" else "") + v + "\n"
         elif "pending.json" in cmd:
             self.pending = max(0, self.pending - 1) if self.pending != "gave_up" else self.pending
             return 0, '"gave_up": true' if self.pending == "gave_up" else "WAITING\n" if self.pending else "CLEAR\n"
@@ -158,6 +165,9 @@ class World(object):
             if cmd.startswith("grep"):
                 return 0, "".join(l + "\n" for l in self.flash_log if l.startswith("FAILED"))
             return 0, "".join(l + "\n" for l in self.flash_log[int(re.search(r"\+(\d+)", cmd).group(1)) - 1:]) + "half a li"
+        elif "drone_pkg.py install" in cmd:
+            self.ran.append("newest utility")
+            return (0, "x: Installed: X\n") if self.utility else (1, "x: No telemetry\n")
         elif "update-opensolo.sh prepare" in cmd:
             return 0, "ready\n"
         elif "update-opensolo.sh start" in cmd:
@@ -172,7 +182,7 @@ class World(object):
         elif "uninstall-air.sh" in cmd:
             self.ran.append("tidy " + dev)
         elif "install.sh" in cmd:
-            assert self.v[dev] == "4.0.0", "package on the old system"
+            assert engine.new_enough(self.v[dev]), "package on the old system"
             self.ran.append("package %s %s" % (dev, cmd.split("install.sh ")[1]))
         elif "reboot" in cmd:
             self.ran.append("restart " + dev)
@@ -318,8 +328,12 @@ def part1():
     up = ("deploy", "full install", "update")
     r = [
         check("both up to date: no questions", "solo solo", ["package controller --vehicle solo --set-vehicle", "tidy solo", "restart solo | restart controller"], up + ("?",), files),
-        check("both old, 3DR software: black Cube without asking", "solo", ["deploy | solo's key on the controller | full install solo", "Pair button",
-              "package controller", "tidy solo"], ["Which Cube"], files, ctrl="2.4.2", solo="2.4.2", pix="1.5.3", board="?", answers=[yes]),
+        check("both on Open Solo 4.2.0: installed, never updated", "solo solo", ["package controller --vehicle solo --set-vehicle", "tidy solo"], up + ("?", "newest utility"), files,
+              ctrl="4.2.0", solo="4.2.0"),
+        check("both old, 3DR software: black Cube without asking", "solo", ["deploy | solo's key on the controller | full install solo", "Wait until the arm lights have stopped", "still change after 10 full minutes, switch the Solo off", "Pair button",
+              "package controller", "tidy solo", "newest utility"], ["Which Cube"], files, ctrl="2.4.2", solo="2.4.2", pix="1.5.3", board="?", answers=[yes]),
+        check("both new already: the Utility is left alone", "solo", (), ["newest utility"], files),
+        check("newest Utility can't be put on: still done", "solo", ["newest utility"], (), files, solo="2.4.2", utility=False, answers=[yes]),
         check("old Solo, ArduCopter that gives its board: green", "solo", ["full install green"], ["Which Cube"], files, solo="3.0.0", board="green", answers=[yes]),
         check("old Solo, 3.5.7: asks, black", "solo", ["Which Cube", "full install solo"], (), files, solo="3.0.0", pix="3.5.7", board="?", answers=[yes, black]),
         check("old Solo, 3.5.7: asks, green", "solo", ["Which Cube", "full install green"], (), files, solo="3.0.0", pix="3.5.7", board="?", answers=[yes, green]),
@@ -329,7 +343,7 @@ def part1():
         check("controller alone, old, camera", "camera", ["update controller", "package controller --vehicle camera"], ["full install", "tidy solo"], files,
               ctrl="2.4.2", solo=None, card5=True, answers=[yes, cam]),
         check("camera, stock card: restarts and comes back", "camera", ["restart controller"], ["restart solo"], files, solo=None, answers=[cam]),
-        check("old controller, new Solo: only the controller, pair again", "solo", ["update controller", "Pair button", "tidy solo"], ["full install"], files,
+        check("old controller, new Solo: only the controller, pair again", "solo", ["update controller", "Pair button", "tidy solo"], ["full install", "arm lights"], files,
               ctrl="2.4.2", pair_at="asked", answers=[yes]),
         check("Solo switched on later", "solo", ["update controller", "tidy solo"], (), files, solo=None, arrives=200, ctrl="2.4.2", pair_at="asked", answers=[asolo, yes]),
         check("Solo never comes", "STOP The Solo did not connect", (), ("package",), files, solo=None, ctrl="2.4.2", answers=[asolo]),
@@ -340,6 +354,15 @@ def part1():
         check("Full Install refuses while the PC has no Wi-Fi", "STOP The update did not start: no battery", (), ["package"], files, solo="2.4.2", flash_rc=1, drop="wifi", answers=[yes]),
         check("controller doesn't come back", "STOP The controller did not come back", (), ["package"], files, solo="2.4.2", no_return=True, answers=[yes]),
         check("waits for the screen firmware", "solo", ["package controller"], (), files, stm="writing"),
+        check("both on Open Solo 4.1.0", "solo solo", ["package controller --vehicle solo --set-vehicle", "restart controller"], up + ("?",), files,
+              ctrl="4.1.0", solo="4.1.0"),
+        check("4.1.0, waits for the screen firmware", "solo", ["package controller"], up, files, ctrl="4.1.0", solo="4.1.0", stm="writing"),
+        check("4.1.0 with Solo-NG's screen: setup run again", "solo", ["package controller"], up, files, ctrl="4.1.0", solo="4.1.0", stm="4.1.0-ng1"),
+        check("4.0.0 with Solo-NG's screen: setup run again", "solo", ["package controller"], up, files, stm="4.0.0-ng4"),
+        check("screen firmware stays old: stops, says which", "STOP The controller's screen firmware is not up to date yet (it reports 0.6.14)",
+              (), ("package",), files, ctrl="4.1.0", solo="4.1.0", stm="0.6.14"),
+        check("screen firmware reports nothing: stops, says so", "STOP The controller's screen firmware is not up to date yet (it reports nothing)",
+              (), ("package",), files, ctrl="4.1.0", solo="4.1.0", stm=""),
         check("waits for the Cube after the first start", "solo", ["tidy solo"], (), files, solo="2.4.2", pending=20, answers=[yes]),
         check("Cube gave up: says so", "STOP The flight controller (Cube)", (), ["package"], files, pending="gave_up"),
         check("damaged copy: copied again", "solo", ["tidy solo"], (), files, bad_md5=2),

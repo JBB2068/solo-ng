@@ -117,7 +117,7 @@ This installs:
 - Don't power the Sphere Link camera and the Solo air unit at the same time (same `drone.key`, `link_id`, and channel).
 - For air-side settings and flight-controller wiring, see `docs/air-unit-settings.md` and `docs/camera-settings.md`.
 
-## 7. Automated OTA update from the setup screen (`http://10.1.1.1/`)
+## 7. Automated OTA update from the setup screen (`http://10.1.1.1/controller`)
 
 Once a camera (Sphere Link, RunCam WiFiLink 2, or another with one of the two chips) is already running OpenIPC `wfbng` (with the controller's `controller-camera.pub` key
 installed), you can update its firmware from the controller's settings page with no laptop or internet:
@@ -129,7 +129,7 @@ installed), you can update its firmware from the controller's settings page with
    ```
    This copies every camera firmware in `build/out/camera-fw/` to `/log/solo-openipc/camera-fw/` on Artoo. Keep the
    file names: they say which camera a file is for (`bin/camera_fw.py`).
-2. On `http://10.1.1.1/` under **Camera firmware (5.8 GHz OTA)**, click **Flash camera over 5.8 GHz**.
+2. On `http://10.1.1.1/controller` under **Camera firmware (5.8 GHz OTA)**, click **Flash camera over 5.8 GHz**.
 3. The controller switches to camera mode (`solo-ng-mode.sh camera`) and runs `bin/camera_flash.py`, which:
    - Waits for the camera (`10.5.0.10`) over the 5.8 GHz tunnel and asks for its U-Boot `soc`, its `BUILD_PLATFORM` and
      its flash layout. A generic build gets `openipc.<chip>-nor-wfbng.tgz`, a board build its own again (the RunCam:

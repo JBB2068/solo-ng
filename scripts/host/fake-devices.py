@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# fake-devices.py [--old] [CONTROLLER_PORT SOLO_PORT]   (PC, run from the repo root; contacts no real device)
-# A pretend controller and a pretend Solo, both on Open Solo 4 (--old: on 3DR's 2.4.2), as two real SSH servers on this PC,
+# fake-devices.py [--old | --4.1.0] [CONTROLLER_PORT SOLO_PORT]   (PC, run from the repo root; contacts no real device)
+# A pretend controller and a pretend Solo, both on Open Solo 4.0.0 (--4.1.0: on that, --old: on 3DR's 2.4.2), as two real SSH servers on this PC,
 # for trying the setup programs from start to finish. They answer like test-installer.py's devices,
 # go away for a while when they are restarted, and take the factory login.
 #   with --run: runs installer/core.py against them here and checks what was installed.
@@ -24,6 +24,7 @@ ti = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ti)
 BOOT = 12
 OLD = "--old" in sys.argv
+NEW = "--4.1.0" in sys.argv
 SOLO_TAR = "bd9541ffb79cdb02c6a71dc8e2d6e985"      # Open Solo 4 for the Solo (with Solo Web Utility 1.3.2), unpacked
 CTRL_GZ = "5dc6ebaca3776cd4d23d5384861ac0ae"       # as in update-opensolo.sh
 logging.getLogger("paramiko").addHandler(logging.NullHandler())      # the setup only looks whether a port is open
@@ -33,7 +34,8 @@ logging.getLogger("paramiko").propagate = False
 class Devices(ti.World):
     """test-installer.py's devices on the real clock."""
     def __init__(self, password=None):
-        ti.World.__init__(self, **(dict(ctrl="2.4.2", solo="2.4.2", pix="1.5.3", board="?") if OLD else {}))
+        ti.World.__init__(self, **(dict(ctrl="2.4.2", solo="2.4.2", pix="1.5.3", board="?") if OLD else
+                                      dict(ctrl="4.1.0", solo="4.1.0") if NEW else {}))
         self.start, self.pw, self.lock, self.links = time.time(), password, threading.RLock(), []
 
     def up(self, dev):
@@ -204,7 +206,7 @@ def run_here():
 if __name__ == "__main__":
     if "--run" in sys.argv:
         run_here()
-    ports = [int(a) for a in sys.argv[1:] if a != "--old"] or [2201, 2202]
+    ports = [int(a) for a in sys.argv[1:] if not a.startswith("--")] or [2201, 2202]
     world = Devices()
     for d, n in zip(("controller", "solo"), ports):
         print("pretend %s on port %d" % (d, serve(world, d, n, "0.0.0.0")), flush=True)

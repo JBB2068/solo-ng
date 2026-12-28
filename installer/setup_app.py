@@ -51,6 +51,7 @@ class Ui(object):
         self.file = None            # the log on disk, see keep_log
         self.closed = False
         self.new_cube = False
+        self.page = None            # opens the controller's page, set by core.py at the end
 
     def step(self, n): self.q.put(("step", n))
     def say(self, text): self.log(text); self.q.put(("say", text))
@@ -223,6 +224,7 @@ class Window(object):
         self.go = ttk.Button(self.bottom, text="Install", style="Go.TButton", command=self.run)
         self.go.pack(side="right")
         self.more = ttk.Button(self.bottom, text="Details", command=self.details)
+        self.web = ttk.Button(self.bottom, text="Open the controller's page", command=self.open_web)
         self.copy = ttk.Button(self.bottom, text="Copy details", command=self.copy_log)
         self.logbox = tk.Text(main, height=12, font=(FIXED, pt(9)), bg="#f5f6f3", fg=INK, relief="flat",
                               state="disabled", wrap="none", width=10)
@@ -271,6 +273,19 @@ class Window(object):
         self.ui.closed = True
         self.answer(None)
         self.root.destroy()
+
+    def open_web(self):
+        """10.1.1.1 in the normal browser; in the background, because it may have to change the Wi-Fi first."""
+        self.web.state(["disabled"])
+
+        def go():
+            try:
+                ok = self.ui.page()
+            except Exception as e:
+                self.ui.log("page: %s" % e)
+                ok = False
+            self.ui.q.put(("web", ok))
+        threading.Thread(target=go, daemon=True).start()
 
     def details(self):
         if self.logbox.winfo_ismapped():
@@ -403,6 +418,15 @@ class Window(object):
                 self.set_text(a[0])
                 self.go.configure(text="Close", command=self.close)
                 self.go.pack(side="right")
+                if self.ui.page:
+                    self.web.pack(side="right", padx=self.k(8))
+            elif kind == "web":
+                self.web.state(["!disabled"])
+                self.note.configure(text=core.NO_PAGE % engine.WORDS)
+                if a[0]:
+                    self.note.pack_forget()
+                else:
+                    self.note.pack(fill="x", after=self.text, pady=self.k(6))
             elif kind == "failed":
                 self.ui.write("LAST PAGE, failed: " + a[0])
                 self.ended()
@@ -467,6 +491,8 @@ def selftest(out, *ports):
             res += w.ui.lines
             if w.result != ("done", core.DONE["solo"] + (core.CALIBRATE if old else "")):
                 raise ValueError("%s: %s" % w.result)
+            if not w.web.winfo_manager():
+                raise ValueError("no button for the controller's page")
             res.append("whole setup done")
         root.destroy()
         res.append("OK")

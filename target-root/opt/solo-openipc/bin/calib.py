@@ -16,6 +16,7 @@
 #   mag     MAV_CMD_DO_START_MAG_CAL (42424): all compasses, retry off, autosave on.
 #           MAG_CAL_PROGRESS (191) per compass while it runs, MAG_CAL_REPORT (192) at the end.
 #           Cancel: MAV_CMD_DO_CANCEL_MAG_CAL (42426). New offsets need a reboot.
+#   After a level, accel or mag that worked the autopilot is restarted (Jon, 2026-12-17).
 #   reboot  MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN (246), param1 = 1 (autopilot only).
 #
 # Commands go up as MAVLink v1 (every link here passes v1). Nothing starts while the
@@ -42,6 +43,8 @@ MAV_RESULT = {0: "accepted", 1: "temporarily rejected", 2: "denied", 3: "unsuppo
 TRIES = 3            # command resends
 RESEND_S = 1.5
 HEARD_S = 3.0        # HEARTBEAT this recent = vehicle present
+RESTART_S = 2.0      # success -> restart: the new values are written first
+RESTART_MAX_S = 40.0 # the autopilot is back by then (a Cube: about 10 s)
 MAG_QUIET_S = 15.0   # no MAG_CAL_* this long while running = lost
 
 
@@ -68,7 +71,10 @@ class Calib(object):
         self.armed = None        # from HEARTBEAT
         self.heard_t = 0.0
         self.kind = None         # "level" / "accel" / "mag" / "reboot"
-        self.state = "idle"      # idle, starting, side, sampling, running, done, failed
+        self.state = "idle"      # idle, starting, side, sampling, running, restarting, done, failed
+        self.result = ""         # what worked, while the autopilot restarts
+        self.restart_t = 0.0     # send the restart then (0: sent)
+        self.sent_t = 0.0        # when it was sent
         self.msg = ""            # what to show
         self.step = 0            # accel side asked for
         self.next_t = 0.0        # when "next" was sent
@@ -99,7 +105,25 @@ class Calib(object):
         return self.heard_t and now - self.heard_t < HEARD_S
 
     def busy(self):
+        return self.measuring() or self.state == "restarting"
+
+    def measuring(self):
         return self.state in ("starting", "side", "sampling", "running")
+
+    def worked(self, result, now):
+        """A calibration worked: restart the autopilot so that it uses it."""
+        self.pending = None
+        self.result, self.restart_t, self.sent_t = result, now + RESTART_S, 0.0
+        self.set("restarting", "%s. Restarting the autopilot..." % result)
+
+    def restarting(self, now):
+        """The restart command is out: wait for the autopilot to go quiet and come back."""
+        self.restart_t, self.sent_t = 0.0, now
+        self.set("restarting", "%sRestarting the autopilot..." % (self.result + ". " if self.result else ""))
+
+    def restarted(self, text):
+        self.pending, self.restart_t = None, 0.0
+        self.set("done", (self.result + ". " if self.result else "") + text)
 
     def set(self, state, msg, now=None):
         self.state, self.msg = state, msg
@@ -116,7 +140,7 @@ class Calib(object):
         if self.busy():
             return "a calibration is running: cancel it first"
         self.kind, self.step, self.use_ack, self.text = kind, 0, False, ""
-        self.mag, self.mag_mask, self.last_t = {}, 0, now
+        self.mag, self.mag_mask, self.last_t, self.result = {}, 0, now, ""
         if kind == "level":
             self.set("starting", "Levelling: keep the vehicle still and flat")
             self.command(CMD_PREFLIGHT_CAL, [0, 0, 0, 0, 2], now)
@@ -148,6 +172,8 @@ class Calib(object):
     def cancel(self, now):
         if not self.busy():
             return "nothing running"
+        if self.state == "restarting":
+            return "the autopilot is restarting"
         if self.kind == "mag":
             self.command(CMD_CANCEL_MAG, [0], now, retry=False)
         # ArduPilot has no accel-cal cancel; it ends itself, or at the next reboot.
@@ -171,8 +197,13 @@ class Calib(object):
             armed = bool(bytearray(p[6:7])[0] & 128)
             if armed != self.armed:
                 self.changed = True
-            self.armed, self.heard_t = armed, now
-            if armed and self.busy():
+            gap, self.armed, self.heard_t = now - self.heard_t, armed, now
+            if self.state == "restarting":
+                if armed:
+                    self.restarted("Not restarted: the vehicle armed")
+                elif self.sent_t and gap > HEARD_S:
+                    self.restarted("The autopilot has restarted")
+            elif armed and self.busy():
                 self.pending = None
                 self.set("failed", "Stopped: the vehicle armed")
         elif msgid == 77 and len(p) >= 3:                          # COMMAND_ACK
@@ -188,7 +219,7 @@ class Calib(object):
             if self.busy() or (self.kind and now - self.last_t < 10):
                 self.text = t
                 self.changed = True
-            if self.kind == "accel" and self.busy():
+            if self.kind == "accel" and self.measuring():
                 if t.startswith("Place vehicle"):
                     for n, w in SIDE_WORDS:
                         if w in t:
@@ -217,13 +248,13 @@ class Calib(object):
             self.mag[cid] = [100 if st == 4 else self.mag.get(cid, [0])[0], st, fitness]
             self.changed = True
             ids = [i for i in range(8) if self.mag_mask & (1 << i)]
-            if self.busy() and all(self.mag.get(i, [0, 0, None])[2] is not None for i in ids):
+            if self.measuring() and all(self.mag.get(i, [0, 0, None])[2] is not None for i in ids):
                 bad = [i for i in ids if self.mag[i][1] != 4]
                 if bad:
                     self.set("failed", "Compass %s failed (%s): try again away from metal" % (
                         " ".join(str(i + 1) for i in bad), MAG_STATUS.get(self.mag[bad[0]][1], "?")))
                 else:
-                    self.set("done", "Compass calibrated: reboot the vehicle to use it")
+                    self.worked("Compass calibrated", now)
 
     def on_ack(self, cmd, res, now):
         if self.pending is not None and cmd == self.pending[0]:
@@ -233,12 +264,14 @@ class Calib(object):
             self.use_ack = True
             self.ack(0, 1)
             return
-        if not self.busy():
-            return
         what = MAV_RESULT.get(res, "result %d" % res)
+        if self.state == "restarting" and cmd == CMD_REBOOT and res != 0:
+            self.restarted("Restart %s: switch the vehicle off and on" % what)
+        if not self.measuring():
+            return
         if cmd == CMD_PREFLIGHT_CAL and self.kind == "level":
             if res == 0:
-                self.set("done", "Level saved")
+                self.worked("Level saved", now)
             else:
                 self.set("failed", "Level %s: keep it still and flat, disarmed" % what)
         elif cmd == CMD_PREFLIGHT_CAL and self.kind == "accel":
@@ -253,15 +286,16 @@ class Calib(object):
                 self.set("running", "Rotate the vehicle: point each side down in turn")
         elif cmd == CMD_REBOOT and self.kind == "reboot":
             if res == 0:
-                self.set("done", "Autopilot rebooting: wait for it to come back")
+                self.restarting(now)
             else:
                 self.set("failed", "Reboot %s" % what)
 
     def on_side(self, pos, now):
         self.last_t = now
+        if not self.measuring():
+            return                # already over: success comes both as a command and as a text
         if pos == POS_SUCCESS:
-            self.pending = None
-            self.set("done", "IMU calibrated")
+            self.worked("IMU calibrated", now)
         elif pos == POS_FAILED:
             self.pending = None
             self.set("failed", "IMU calibration failed: keep each side still, try again")
@@ -282,13 +316,23 @@ class Calib(object):
                 if self.busy() and self.state == "starting":
                     self.set("failed", "The vehicle didn't answer")
                 elif self.kind == "reboot" and self.busy():
-                    self.set("done", "Reboot sent")
+                    self.restarting(now)
             else:
                 self.send(self.frame(76, 152, struct.pack("<7fHBBB", *(params + [cmd, self.tsys, self.tcomp, tries]))))
                 self.pending = [cmd, params, tries + 1, now + RESEND_S]
         if self.kind == "mag" and self.state == "running" and now - self.last_t > MAG_QUIET_S:
             self.set("failed", "Lost contact with the compass calibration")
-        if self.busy() and self.heard_t and now - self.heard_t > 10:
+        if self.state == "restarting":
+            if self.restart_t and now >= self.restart_t:
+                self.restarting(now)
+                self.command(CMD_REBOOT, [1], now)
+            elif self.sent_t and now - self.sent_t > RESTART_MAX_S:
+                if self.present(now):
+                    self.restarted("No restart seen: switch the vehicle off and on")
+                else:
+                    self.pending = None
+                    self.set("failed", "The autopilot has not come back: switch the vehicle off and on")
+        if self.measuring() and self.heard_t and now - self.heard_t > 10:
             self.pending = None
             self.set("failed", "Lost the vehicle")
 
