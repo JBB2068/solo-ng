@@ -40,7 +40,7 @@
 <main>
   <a href="/"><img class="logo" src="logo.svg" alt="SOLO-NG" width="260" height="36"></a>
   <h1>User manual</h1>
-  <p class="mute">For Solo-NG 0.1.4 beta; most of it also applies to 2.0.0 beta 2 for Windows. <a href="/">Back to downloads</a></p>
+  <p class="mute">For Solo-NG 2.0.0 beta 3 (Windows, Mac and Android). <a href="/">Back to downloads</a></p>
 
   <div class="card warn">
     <p><b>Solo-NG is beta software and only partly tested on real hardware.</b> Take the props off for every install,
@@ -95,15 +95,21 @@
     <li>Say what you want to use the controller for. On Windows and Mac you tick boxes; the phone app asks.</li>
     <li>Press <b>Install</b> and follow the questions. The computer or phone is offline while it is on the
         controller's Wi-Fi.</li>
+    <li>When it says done, switch both off and on. Keep the controller powered during that start: it may write its screen
+        firmware then.</li>
+    <li id="solopart"><b>The Solo's part:</b> with the Solo on, paired and disarmed, open
+        <code>http://10.1.1.1/controller</code> on the controller's Wi-Fi and press <b>Install</b> or <b>Update</b> under
+        <b>Solo Web Utility on the Solo</b>. Do this after every update of Solo-NG too. Without it, the Solo's firmware
+        updates, logs, Wi-Fi settings and pairing don't work on the website.</li>
   </ol>
   <div class="card warn" id="lights">
     <p><b>When the Solo's arm lights keep changing colour.</b> While the Solo's flight controller is updated, its arm lights
        change colour for a few minutes. Leave the Solo on and wait until they stop.</p>
     <p>On some Solos, mostly ones that were never updated before, they never stop. If they still change after <b>10 full
-       minutes</b>, switch the Solo off, wait 5 seconds and switch it on again. Not earlier. Leave the controller on. The setup's
-       window may say never to switch the Solo off while the lights change; after 10 full minutes it is right to do it.</p>
+       minutes</b>, switch the Solo off, wait 5 seconds and switch it on again. Not earlier. Leave the controller on.</p>
   </div>
-  <p><b>Open Solo 4.1.0:</b> use the Windows setup, 2.0.0 beta 2. Version 0.1.4 (Mac, Android) doesn't know 4.1.0 and offers to
+  <p><b>Open Solo 4.1.0:</b> works from version 2.0.0. If you want it, install it on both the Solo and the controller first: this
+     setup doesn't contain it, and puts 4.0.0 on units that have something older. Don't use version 0.1.4 with 4.1.0: it offers to
      put 4.0.0 in its place, which erases settings and pairing.</p>
   <div class="scroll"><table>
     <tr><th>Tick box (Windows, Mac)</th><th>What it does</th></tr>
@@ -267,8 +273,10 @@
   <h2 id="phone">10. The phone page and settings mode</h2>
   <ol>
     <li>Join the controller's <code>SoloLink_...</code> Wi-Fi with a phone or computer.</li>
-    <li>Open <code>http://10.1.1.1/</code> in the browser.</li>
+    <li>Open <code>http://10.1.1.1/controller</code> in the browser.</li>
   </ol>
+  <p><code>http://10.1.1.1/</code> without <code>/controller</code> opens <b>Solo Web Utility</b>, with its own login: parameters,
+     presets, calibration, the Cockpit, and the Solo's firmware, logs and Wi-Fi.</p>
   <p>In OpenIPC mode the controller's one Wi-Fi card is busy with the video. Hold <b>Preset 1 + Preset 2</b> for
      3 seconds to enter <b>settings mode</b>: video and sticks stop, and the Wi-Fi comes back. Hold them again, or
      press <b>Back to video</b> on the page, to return.</p>
@@ -373,7 +381,7 @@
 
   <h2 id="update">18. Update or remove Solo-NG</h2>
   <p><b>Update:</b> download the new setup and run it again. If the controller is in OpenIPC mode, enter settings mode first.
-     Settings and keys are kept, and the old version is saved on the controller.</p>
+     Settings and keys are kept, and the old version is saved on the controller. Then update <a href="#solopart">the Solo's part</a>.</p>
   <p><b>Remove:</b> connect to the controller over SSH and run <code>sh /opt/solo-openipc/uninstall.sh</code>, then restart it. Open
      Solo 4 stays, and the controller is a normal Solo controller again.</p>
 
@@ -392,7 +400,8 @@
     <tr><td>The setup stops</td><td>Leave everything on and press Try again: what is done is kept. <b>Copy details</b> has the log</td></tr>
     <tr><td>The setup can't find the camera</td><td>Camera and computer must be on the same router, and the computer not on the controller's Wi-Fi</td></tr>
     <tr><td>The Solo's arm lights never stop changing colour after an update</td><td>After 10 full minutes, switch the Solo off, wait 5 seconds and switch it on again. <a href="#lights">More</a></td></tr>
-    <tr><td>"The controller's screen firmware is not up to date yet", with Open Solo 4.1.0</td><td>That setup is too old for 4.1.0. Use the Windows setup, 2.0.0 beta 2 or newer</td></tr>
+    <tr><td>"The controller's screen firmware is not up to date yet", with Open Solo 4.1.0</td><td>That setup is too old for 4.1.0. Use 2.0.0 beta 3 or newer</td></tr>
+    <tr><td>Firmware, logs, Wi-Fi or pairing don't open on <code>http://10.1.1.1/</code></td><td>Install or update <a href="#solopart">the Solo's part</a></td></tr>
     <tr><td>The Solo doesn't connect after an update</td><td>Pair again: hold the Pair button under the Solo for 5 seconds, then A + B on the controller for 3 seconds</td></tr>
   </table></div>
   <p>Still stuck? Tell us on <a href="https://github.com/JBB2068/solo-ng/issues">GitHub</a> what you did and what the screen
